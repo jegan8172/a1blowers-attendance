@@ -990,6 +990,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
     var selectedSalaryType = employee?.salaryType ?? 'Standard';
     final formKey = GlobalKey<FormState>();
     var submitting = false;
+    var revealingPassword = false;
     String? submitError;
     Map<String, dynamic>? createdEmployee;
 
@@ -1154,17 +1155,57 @@ class _EmployeesPageState extends State<EmployeesPage> {
                               'New password (leave empty to keep current password)',
                           border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
-                            tooltip: obscurePassword
-                                ? 'Show password'
+                            tooltip: revealingPassword
+                                ? 'Loading password'
+                                : obscurePassword
+                                ? (password.text.isEmpty
+                                      ? 'Reveal current password'
+                                      : 'Show password')
                                 : 'Hide password',
                             icon: Icon(
-                              obscurePassword
+                              revealingPassword
+                                  ? Icons.hourglass_top_outlined
+                                  : obscurePassword
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                             ),
-                            onPressed: () => setDialogState(
-                              () => obscurePassword = !obscurePassword,
-                            ),
+                            onPressed: revealingPassword
+                                ? null
+                                : () async {
+                                    if (password.text.isNotEmpty) {
+                                      setDialogState(
+                                        () => obscurePassword = !obscurePassword,
+                                      );
+                                      return;
+                                    }
+                                    setDialogState(() {
+                                      revealingPassword = true;
+                                      submitError = null;
+                                    });
+                                    try {
+                                      final revealed =
+                                          await HrmsEmployeesApi.revealPassword(
+                                            employee.profileId,
+                                          );
+                                      if (!dialogContext.mounted) return;
+                                      setDialogState(() {
+                                        password.text = revealed;
+                                        obscurePassword = false;
+                                      });
+                                    } catch (error) {
+                                      if (!dialogContext.mounted) return;
+                                      setDialogState(() {
+                                        submitError = error.toString().replaceFirst(
+                                          'Exception: ',
+                                          '',
+                                        );
+                                      });
+                                    } finally {
+                                      if (dialogContext.mounted) {
+                                        setDialogState(() => revealingPassword = false);
+                                      }
+                                    }
+                                  },
                           ),
                         ),
                         validator: (value) =>
@@ -1176,7 +1217,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                       ),
                       const SizedBox(height: 12),
                       const Text(
-                        'For security, the existing password is not stored in readable form. Entering a new one replaces it.',
+                        'Select the eye icon to reveal the current password. Each reveal is recorded for security. Entering a new password replaces it.',
                         style: TextStyle(
                           fontSize: 12,
                           color: Color(0xFF657087),

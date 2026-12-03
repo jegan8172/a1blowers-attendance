@@ -137,6 +137,29 @@ class AttendanceApi {
     });
   }
 
+  static Future<Map<String, dynamic>> createOutstationRequest({
+    required String locationName,
+    required String locationAddress,
+    required String reason,
+    required DateTime fromDate,
+    required DateTime toDate,
+  }) => _post('/attendance/outstation-requests', {
+    'locationName': locationName,
+    'locationAddress': locationAddress,
+    'reason': reason,
+    'fromDate': _date(fromDate),
+    'toDate': _date(toDate),
+  });
+
+  static Future<Map<String, dynamic>> outstationRequests() =>
+      _get('/attendance/outstation-requests');
+
+  static Future<Map<String, dynamic>> cancelOutstationRequest(int id) =>
+      _post('/attendance/outstation-requests/$id/cancel');
+
+  static String _date(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
   static Future<String> downloadExport(DateTime date) async {
     final day =
         '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';

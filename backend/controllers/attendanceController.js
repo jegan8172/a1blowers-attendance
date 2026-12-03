@@ -1370,9 +1370,18 @@ async function checkIn(req, res) {
     let late = policy.isLateCheckIn(at, gender);
     let absent = policy.isAbsentCheckIn(at, gender);
     await ensureReclockRequestColumns();
+    await ensureOutstationColumns();
     connection = await db.getConnection();
     await connection.beginTransaction();
     const rules = await locationPolicy.getCheckInPolicy(connection, employeeId, true);
+    const [outstationApprovals] = await connection.query(
+      `SELECT id FROM attendance_permission_requests
+       WHERE employee_id = ? AND request_type = 'outstation_check_in'
+         AND status = 'approved' AND cancelled_at IS NULL
+         AND approved_from_date <= ? AND approved_to_date >= ? LIMIT 1`,
+      [employeeId, date, date]
+    );
+    const hasOutstationApproval = outstationApprovals.length > 0;
     let hasActiveFieldTracking = false;
     if (rules.workMode === 'Hybrid' || rules.workMode === 'Field') {
       const [tracking] = await connection.query(
@@ -1383,12 +1392,12 @@ async function checkIn(req, res) {
       if (!tracking.length && rules.workMode === 'Field') {
         throw new locationPolicy.LocationPolicyError(403, 'Start live tracking before clocking in as a Field employee.');
       }
-      if (!tracking.length && rules.workMode === 'Hybrid') {
+      if (rules.workMode === 'Hybrid' && !hasOutstationApproval) {
         try {
           locationPolicy.validateCheckIn(rules, req.body || {});
         } catch (error) {
           if (error instanceof locationPolicy.LocationPolicyError) {
-            throw new locationPolicy.LocationPolicyError(403, 'You are outside all office locations. Start live tracking before clocking in.');
+            throw new locationPolicy.LocationPolicyError(403, 'You are outside all office locations. Submit an approved Outstation Check In request to check in here.');
           }
           throw error;
         }
@@ -1829,6 +1838,82 @@ async function ensurePermissionTimeColumns() {
   }
 }
 
+async function ensureOutstationColumns() {
+  const columns = [
+    ['outstation_location_name', 'VARCHAR(160) NULL'],
+    ['outstation_location_address', 'VARCHAR(500) NULL'],
+    ['outstation_from_date', 'DATE NULL'],
+    ['outstation_to_date', 'DATE NULL'],
+    ['approved_from_date', 'DATE NULL'],
+    ['approved_to_date', 'DATE NULL'],
+    ['rejection_reason', 'VARCHAR(500) NULL'],
+    ['cancelled_at', 'DATETIME NULL'],
+  ];
+  for (const [name, definition] of columns) {
+    const [existing] = await db.query("SHOW COLUMNS FROM attendance_permission_requests LIKE '" + name + "'");
+    if (!existing.length) await db.query('ALTER TABLE attendance_permission_requests ADD COLUMN `' + name + '` ' + definition);
+  }
+}
+
+function validDateRange(from, to) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to;
+}
+
+async function createOutstationRequest(req, res) {
+  try {
+    await ensureOutstationColumns();
+    const body = req.body || {};
+    const name = String(body.locationName || '').trim();
+    const address = String(body.locationAddress || '').trim();
+    const reason = String(body.reason || '').trim();
+    const from = String(body.fromDate || '').trim();
+    const to = String(body.toDate || '').trim();
+    if (!name || name.length > 160 || !address || address.length > 500) return fail(res, 400, 'Enter the outstation location name and address.');
+    if (reason.length < 3 || reason.length > 500) return fail(res, 400, 'Enter a reason between 3 and 500 characters.');
+    if (!validDateRange(from, to) || to < policy.todayIstDate()) return fail(res, 400, 'Choose a valid outstation date range.');
+    const [[profile]] = await db.query('SELECT work_mode FROM hrms_employee_profiles WHERE employee_user_id = ? LIMIT 1', [req.user.id]);
+    if (!profile || profile.work_mode !== 'Hybrid') return fail(res, 403, 'Outstation Check In requests are available only to Hybrid employees.');
+    const [overlap] = await db.query(
+      `SELECT id FROM attendance_permission_requests
+       WHERE employee_id = ? AND request_type = 'outstation_check_in'
+         AND status IN ('pending','approved') AND cancelled_at IS NULL
+         AND COALESCE(approved_from_date, outstation_from_date) <= ?
+         AND COALESCE(approved_to_date, outstation_to_date) >= ? LIMIT 1`,
+      [req.user.id, to, from]
+    );
+    if (overlap.length) return fail(res, 409, 'An outstation request already overlaps these dates.');
+    const [result] = await db.query(
+      `INSERT INTO attendance_permission_requests
+       (employee_id, request_type, request_date, reason, status, outstation_location_name, outstation_location_address, outstation_from_date, outstation_to_date)
+       VALUES (?, 'outstation_check_in', ?, ?, 'pending', ?, ?, ?, ?)`,
+      [req.user.id, from, reason, name, address, from, to]
+    );
+    return ok(res, { id: result.insertId, status: 'Pending' }, 'Outstation Check In request sent to Admin.');
+  } catch (error) { console.error('POST /attendance/outstation-requests', error); return fail(res, 500, 'Unable to submit outstation request.'); }
+}
+
+async function myOutstationRequests(req, res) {
+  try {
+    await ensureOutstationColumns();
+    const [rows] = await db.query(`SELECT id, outstation_location_name, outstation_location_address, reason, status,
+      DATE_FORMAT(outstation_from_date, '%Y-%m-%d') AS fromDate, DATE_FORMAT(outstation_to_date, '%Y-%m-%d') AS toDate,
+      DATE_FORMAT(approved_from_date, '%Y-%m-%d') AS approvedFromDate, DATE_FORMAT(approved_to_date, '%Y-%m-%d') AS approvedToDate,
+      rejection_reason AS rejectionReason, cancelled_at AS cancelledAt FROM attendance_permission_requests
+      WHERE employee_id = ? AND request_type = 'outstation_check_in' ORDER BY created_at DESC`, [req.user.id]);
+    return ok(res, { items: rows });
+  } catch (error) { return fail(res, 500, 'Unable to load outstation requests.'); }
+}
+
+async function cancelOutstationRequest(req, res) {
+  try {
+    await ensureOutstationColumns();
+    const [result] = await db.query(`UPDATE attendance_permission_requests SET cancelled_at = ?, status = 'rejected', rejection_reason = 'Cancelled by employee'
+      WHERE id = ? AND employee_id = ? AND request_type = 'outstation_check_in' AND status = 'pending' AND cancelled_at IS NULL`, [policy.nowIstDateTime(), Number(req.params.id), req.user.id]);
+    if (!result.affectedRows) return fail(res, 404, 'Pending outstation request not found.');
+    return ok(res, null, 'Outstation request cancelled.');
+  } catch (error) { return fail(res, 500, 'Unable to cancel outstation request.'); }
+}
+
 async function createPermission(req, res) {
   try {
     const type = String((req.body && (req.body.type || req.body.request_type)) || '').toLowerCase().replace(/\s+/g, '_');
@@ -2125,6 +2210,9 @@ module.exports = {
   correctionRequestStatus: correctionRequestStatus,
   createCorrection: createCorrection,
   createReclockInRequest: createReclockInRequest,
+  createOutstationRequest: createOutstationRequest,
+  myOutstationRequests: myOutstationRequests,
+  cancelOutstationRequest: cancelOutstationRequest,
   adminPermissions: adminPermissions,
   reviewPermission: reviewPermission,
   exportCsv: exportCsv,

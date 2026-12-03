@@ -53,6 +53,9 @@ class HrmsApprovalsApi {
     int id,
     String status, {
     String? salaryMode,
+    String? rejectionReason,
+    String? approvedFromDate,
+    String? approvedToDate,
   }) async {
     final response = await http.patch(
       Uri.parse('${ApiConfig.baseUrl}/hrms/approvals/$id'),
@@ -60,6 +63,9 @@ class HrmsApprovalsApi {
       body: jsonEncode({
         'status': status.toLowerCase(),
         'salaryMode': salaryMode,
+        'rejectionReason': rejectionReason,
+        'approvedFromDate': approvedFromDate,
+        'approvedToDate': approvedToDate,
       }),
     );
     return _decode(response);

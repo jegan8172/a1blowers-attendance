@@ -16,6 +16,7 @@ router.get('/', hrms.list);
 router.get('/:id', hrms.detail);
 router.post('/', hrms.create);
 router.post('/:id/password-reset', hrms.resetPassword);
+router.get('/:id/password', hrms.revealPassword);
 router.put('/:id', hrms.update);
 router.patch('/:id/status', hrms.updateStatus);
 router.delete('/:id', hrms.remove);

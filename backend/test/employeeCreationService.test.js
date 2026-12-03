@@ -41,6 +41,7 @@ async function createWith(pool, overrides = {}) {
   return createEmployeeAtomically({
     pool, bcrypt, input: { ...input, ...overrides }, adminId: 99,
     recordCompensation: async () => {},
+    encryptPassword: (password) => `encrypted:${password}`,
   });
 }
 
@@ -107,6 +108,7 @@ test('rolls back user and profile when a related assignment fails', async () => 
     createEmployeeAtomically({
       pool, bcrypt, input, adminId: 99,
       recordCompensation: async () => { throw new Error('compensation insert failed'); },
+      encryptPassword: (password) => `encrypted:${password}`,
     }),
     /compensation insert failed/,
   );

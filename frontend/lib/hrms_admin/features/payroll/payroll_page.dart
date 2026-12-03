@@ -41,6 +41,7 @@ class _PayrollPageState extends State<PayrollPage> {
   List<String> employeeNames = const ['All Employees'];
   List<_MonthOption> months = [];
   String kpiTotal = '₹0';
+  String kpiEmployeeSalaryTotal = '₹0';
   int kpiEmployees = 0;
   int kpiPaid = 0;
   int kpiPending = 0;
@@ -107,6 +108,7 @@ class _PayrollPageState extends State<PayrollPage> {
         year = _asInt(data['year'], year);
         month = _asInt(data['month'], month);
         kpiTotal = (kpis['totalPayrollLabel'] ?? '₹0').toString();
+        kpiEmployeeSalaryTotal = (kpis['totalEmployeeSalaryLabel'] ?? '₹0').toString();
         kpiEmployees = _asInt(kpis['employees'], 0);
         kpiPaid = _asInt(kpis['paid'], 0);
         kpiPending = _asInt(kpis['pending'], 0) + _asInt(kpis['draft'], 0);
@@ -351,6 +353,7 @@ class _PayrollPageState extends State<PayrollPage> {
                           children: [
                             _PayrollKpis(
                               total: kpiTotal,
+                              employeeSalaryTotal: kpiEmployeeSalaryTotal,
                               employees: kpiEmployees,
                               paid: kpiPaid,
                               pending: kpiPending,
@@ -373,6 +376,7 @@ class _PayrollPageState extends State<PayrollPage> {
                           children: [
                             _PayrollKpis(
                               total: kpiTotal,
+                              employeeSalaryTotal: kpiEmployeeSalaryTotal,
                               employees: kpiEmployees,
                               paid: kpiPaid,
                               pending: kpiPending,
@@ -1447,12 +1451,14 @@ class _DeductionHistoryDialogState extends State<_DeductionHistoryDialog> {
 class _PayrollKpis extends StatelessWidget {
   const _PayrollKpis({
     required this.total,
+    required this.employeeSalaryTotal,
     required this.employees,
     required this.paid,
     required this.pending,
     required this.workingDays,
   });
   final String total;
+  final String employeeSalaryTotal;
   final int employees, paid, pending, workingDays;
 
   @override
@@ -1464,6 +1470,13 @@ class _PayrollKpis extends StatelessWidget {
         'Shared calendar for this month',
         Icons.calendar_month_outlined,
         _PayrollColors.blue,
+      ),
+      _PayrollKpi(
+        'Total employee salary',
+        employeeSalaryTotal,
+        'Sum of configured monthly salaries',
+        Icons.payments_outlined,
+        const Color(0xFF7C3AED),
       ),
       _PayrollKpi(
         'This month net',
@@ -1503,7 +1516,7 @@ class _PayrollKpis extends StatelessWidget {
             ? 1
             : constraints.maxWidth < 1100
             ? 2
-            : 5;
+            : 6;
         final spacing = mobile ? 8.0 : 16.0;
         final width =
             (constraints.maxWidth - (columns - 1) * spacing) / columns;

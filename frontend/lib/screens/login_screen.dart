@@ -313,7 +313,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {},
+                      onPressed: _showForgotPasswordDialog,
                       style: TextButton.styleFrom(
                         padding: EdgeInsets.zero,
                         minimumSize: Size.zero,
@@ -448,6 +448,70 @@ class _LoginScreenState extends State<LoginScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final identifier = TextEditingController(text: _emailController.text.trim());
+    var submitting = false;
+    String? error;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Forgot password'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Enter your employee username or email. An administrator will reset your password.'),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: identifier,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Username or email',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(error!, style: const TextStyle(color: Colors.red)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      setDialogState(() { submitting = true; error = null; });
+                      final result = await AuthService.requestPasswordReset(identifier.text);
+                      if (!dialogContext.mounted) return;
+                      if (result != null) {
+                        setDialogState(() { submitting = false; error = result; });
+                        return;
+                      }
+                      Navigator.pop(dialogContext);
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          const SnackBar(content: Text('Password-reset request sent to the administrator.')),
+                        );
+                      }
+                    },
+              child: Text(submitting ? 'Sending...' : 'Send request'),
+            ),
+          ],
+        ),
+      ),
+    );
+    identifier.dispose();
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────

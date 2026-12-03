@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const db = require('../config/db'); 
 const { normalizePhone } = require('../lib/employeePhone');
+const { encryptPassword, ensurePasswordViewSchema } = require('../lib/employeePasswordVault');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'change-this-in-production-to-random-key';
 const JWT_EXPIRY = '7d';
@@ -58,9 +59,44 @@ async function ensurePasswordAuditTable() {
   )`);
 }
 
+async function ensurePasswordResetRequestTable() {
+  await db.query(`CREATE TABLE IF NOT EXISTS hrms_password_reset_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_user_id BIGINT UNSIGNED NOT NULL,
+    status ENUM('pending','resolved') NOT NULL DEFAULT 'pending',
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP NULL,
+    KEY password_reset_employee (employee_user_id, status),
+    KEY password_reset_status (status, requested_at)
+  )`);
+}
+
 function deviceHash(value) {
   return crypto.createHash('sha256').update(String(value || '')).digest('hex');
 }
+
+router.post('/forgot-password-request', async (req, res) => {
+  const identifier = String((req.body && req.body.identifier) || '').trim();
+  if (!identifier) {
+    return res.status(400).json({ success: false, message: 'Enter your username or email.' });
+  }
+  try {
+    await ensurePasswordResetRequestTable();
+    const [rows] = await db.query(`SELECT id FROM employee_users
+      WHERE (LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?))
+        AND LOWER(user_type) = 'employee' LIMIT 1`, [identifier, identifier]);
+    if (rows[0]) {
+      await db.query(`INSERT INTO hrms_password_reset_requests (employee_user_id)
+        SELECT ? WHERE NOT EXISTS (
+          SELECT 1 FROM hrms_password_reset_requests
+          WHERE employee_user_id = ? AND status = 'pending'
+        )`, [rows[0].id, rows[0].id]);
+    }
+    return res.json({ success: true, message: 'If the account exists, a password-reset request has been sent to the administrator.' });
+  } catch (_) {
+    return res.status(500).json({ success: false, message: 'Unable to submit the password-reset request.' });
+  }
+});
 
 // ⭐ POST /api/auth/login — FIXED: Uses bcrypt for password verification ⭐
 router.post('/login', async (req, res) => {
@@ -296,7 +332,11 @@ router.post('/change-password', authenticateToken, async (req, res) => {
     const updates = [];
     const values = [];
     if (newUsername && newUsername.toLowerCase() !== username.toLowerCase()) { updates.push('username = ?'); values.push(newUsername); }
-    if (newPassword) { updates.push('password = ?'); values.push(await bcrypt.hash(newPassword, 10)); }
+    if (newPassword) {
+      await ensurePasswordViewSchema(db);
+      updates.push('password = ?'); values.push(await bcrypt.hash(newPassword, 10));
+      updates.push('admin_password_ciphertext = ?'); values.push(encryptPassword(newPassword));
+    }
     if (!updates.length) return res.status(400).json({ success: false, message: 'Enter a different username or a new password.' });
     values.push(account.id);
     await db.query('UPDATE employee_users SET ' + updates.join(', ') + ' WHERE id = ?', values);

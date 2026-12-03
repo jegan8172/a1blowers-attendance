@@ -17,6 +17,14 @@ async function ensureRegularizationColumns() {
     ['correction_kind', 'VARCHAR(48) NULL'],
     ['corrected_check_in_time', 'TIME NULL'],
     ['corrected_check_out_time', 'TIME NULL'],
+    ['outstation_location_name', 'VARCHAR(160) NULL'],
+    ['outstation_location_address', 'VARCHAR(500) NULL'],
+    ['outstation_from_date', 'DATE NULL'],
+    ['outstation_to_date', 'DATE NULL'],
+    ['approved_from_date', 'DATE NULL'],
+    ['approved_to_date', 'DATE NULL'],
+    ['rejection_reason', 'VARCHAR(500) NULL'],
+    ['cancelled_at', 'DATETIME NULL'],
   ];
   for (const [name, definition] of columns) {
     const [existing] = await db.query(`SHOW COLUMNS FROM attendance_permission_requests LIKE '${name}'`);
@@ -77,6 +85,7 @@ function displayType(requestType) {
   if (value === 'early_exit') return 'Early Exit';
   if (value === 'reclock_in') return 'Clock In Request';
   if (value === 'attendance_regularization') return 'Attendance Regularization';
+  if (value === 'outstation_check_in') return 'Outstation Check In';
   return String(requestType || '').replace(/_/g, ' ');
 }
 
@@ -148,6 +157,13 @@ function toUi(row) {
     correctionKind: row.correction_kind || null,
     correctedCheckIn: row.corrected_check_in_time || null,
     correctedCheckOut: row.corrected_check_out_time || null,
+    locationName: row.outstation_location_name || null,
+    locationAddress: row.outstation_location_address || null,
+    requestedFromDate: toIsoDate(row.outstation_from_date),
+    requestedToDate: toIsoDate(row.outstation_to_date),
+    approvedFromDate: toIsoDate(row.approved_from_date),
+    approvedToDate: toIsoDate(row.approved_to_date),
+    rejectionReason: row.rejection_reason || null,
     leaveType: row.leave_type || null,
     hasPolicySnapshot: row.policy_payroll_mode === 'paid' || row.policy_payroll_mode === 'unpaid',
     icon: meta.icon,
@@ -263,6 +279,8 @@ async function list(req, res) {
       `SELECT p.id, p.employee_id, p.request_type, p.reason, p.status, p.salary_mode,
               p.permission_start_time, p.permission_end_time, p.correction_kind,
               p.corrected_check_in_time, p.corrected_check_out_time,
+              p.outstation_location_name, p.outstation_location_address, p.outstation_from_date, p.outstation_to_date,
+              p.approved_from_date, p.approved_to_date, p.rejection_reason,
               DATE_FORMAT(p.request_date, '%Y-%m-%d') AS request_date,
               DATE_FORMAT(leave_request.from_date, '%Y-%m-%d') AS from_date,
               DATE_FORMAT(leave_request.to_date, '%Y-%m-%d') AS to_date,
@@ -307,6 +325,9 @@ async function review(req, res) {
     const id = Number(req.params.id);
     const status = String((req.body && req.body.status) || '').toLowerCase();
     const salaryMode = String((req.body && req.body.salaryMode) || '').toLowerCase();
+    const rejectionReason = String((req.body && req.body.rejectionReason) || '').trim();
+    const approvedFromDate = String((req.body && req.body.approvedFromDate) || '').trim();
+    const approvedToDate = String((req.body && req.body.approvedToDate) || '').trim();
     if (status !== 'approved' && status !== 'rejected') {
       return fail(res, 400, 'status must be approved or rejected');
     }
@@ -321,6 +342,10 @@ async function review(req, res) {
     const [[pendingRequest]] = await db.query(
       `SELECT p.id, p.employee_id, p.request_type, DATE_FORMAT(p.request_date, '%Y-%m-%d') AS request_date, p.correction_kind,
               p.corrected_check_in_time, p.corrected_check_out_time,
+              DATE_FORMAT(p.outstation_from_date, '%Y-%m-%d') AS outstation_from_date,
+              DATE_FORMAT(p.outstation_to_date, '%Y-%m-%d') AS outstation_to_date,
+              p.outstation_location_name, p.outstation_location_address, p.outstation_from_date, p.outstation_to_date,
+              p.approved_from_date, p.approved_to_date, p.rejection_reason,
               leave_request.leave_type, leave_request.policy_payroll_mode
        FROM attendance_permission_requests p
        LEFT JOIN hrms_leave_approval_links link ON link.approval_request_id = p.id
@@ -329,6 +354,16 @@ async function review(req, res) {
       [id]
     );
     if (!pendingRequest) return fail(res, 404, 'Pending request not found');
+    let approvedRange = null;
+    if (pendingRequest.request_type === 'outstation_check_in') {
+      if (status === 'rejected' && (!rejectionReason || rejectionReason.length > 500)) return fail(res, 400, 'Enter a rejection reason (maximum 500 characters).');
+      const from = approvedFromDate || pendingRequest.outstation_from_date;
+      const to = approvedToDate || pendingRequest.outstation_to_date;
+      if (status === 'approved' && (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to || from < pendingRequest.outstation_from_date || to > pendingRequest.outstation_to_date)) {
+        return fail(res, 400, 'Choose approved dates within the requested outstation range.');
+      }
+      approvedRange = { from, to };
+    }
     let approvedSalaryMode = null;
     if (status === 'approved' && pendingRequest.request_type === 'permission' &&
         salaryMode !== 'paid' && salaryMode !== 'unpaid') {
@@ -363,9 +398,13 @@ async function review(req, res) {
     const at = policy.nowIstDateTime();
     const [result] = await db.query(
       `UPDATE attendance_permission_requests
-       SET status = ?, salary_mode = ?, reviewed_by = ?, reviewed_at = ?
+       SET status = ?, salary_mode = ?, reviewed_by = ?, reviewed_at = ?,
+           approved_from_date = ?, approved_to_date = ?, rejection_reason = ?
        WHERE id = ? AND status = 'pending'`,
-      [status, approvedSalaryMode, req.user.id, at, id]
+      [status, approvedSalaryMode, req.user.id, at,
+       approvedRange && status === 'approved' ? approvedRange.from : null,
+       approvedRange && status === 'approved' ? approvedRange.to : null,
+       pendingRequest.request_type === 'outstation_check_in' && status === 'rejected' ? rejectionReason : null, id]
     );
     await db.query(
       `UPDATE employee_leaves l

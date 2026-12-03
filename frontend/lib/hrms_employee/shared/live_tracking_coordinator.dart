@@ -245,6 +245,15 @@ class LiveTrackingCoordinator extends ChangeNotifier
     }
   }
 
+  /// Starts tracking for an attendance check-in, unless the employee already
+  /// has an active session restored from the server.  This keeps retries from
+  /// creating a second session while still allowing the normal permission
+  /// flow on the first check-in of the day.
+  Future<bool> ensureStartedForCheckIn(BuildContext context) async {
+    if (_active) return true;
+    return start(context);
+  }
+
   Future<String> _employeeName() async {
     try {
       final stored = await AuthStorage.getString('user_data');

@@ -36,6 +36,8 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
   bool _loading = true;
   bool _punching = false;
   bool _breakCommentDialogOpen = false;
+  // Retained while the legacy tracking helpers are phased out. Employee UI no
+  // longer exposes manual tracking actions.
   bool _trackingBusy = false;
   bool _fieldTrackingEnabled = false;
   String _workMode = 'Office';
@@ -460,14 +462,6 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
   Future<void> _punch() async {
     final token = _token;
     if (token == null || _loading || _punching || _error != null) return;
-    if (_fieldTrackingEnabled && !_trackingActive) {
-      _showPremiumToast(
-        title: 'Live GPS Tracking Required',
-        message: 'Enable live tracking before you Check In.',
-        success: false,
-      );
-      return;
-    }
     final clockOut = _data?['status'] == 'checked_in';
     final shiftName = _dialogShiftName();
     final locationName = _dialogLocationName();
@@ -530,6 +524,11 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+                if (_workMode == 'Hybrid')
+                  TextButton(
+                    onPressed: _punching ? null : _requestOutstationCheckIn,
+                    child: const Text('Request outstation'),
+                  ),
               ],
             ),
           ),
@@ -591,6 +590,18 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
     setState(() => _punching = true);
     String message;
     try {
+      if (!clockOut && _fieldTrackingEnabled) {
+        final started = await context
+            .read<LiveTrackingCoordinator>()
+            .ensureStartedForCheckIn(context);
+        if (!started) {
+          throw Exception(
+            'Live tracking must be enabled to check in. Allow location access and try again.',
+          );
+        }
+        if (!mounted || token != _token) return;
+        setState(() => _trackingActive = true);
+      }
       final payload = clockOut
           ? <String, dynamic>{
               'reason': clockOutReason,
@@ -788,6 +799,54 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
       ),
     );
     Future<void>.delayed(const Duration(milliseconds: 300), controller.dispose);
+  }
+
+  Future<void> _requestOutstationCheckIn() async {
+    final token = _token;
+    if (token == null || _punching) return;
+    final location = TextEditingController();
+    final address = TextEditingController();
+    final reason = TextEditingController();
+    DateTimeRange? dates;
+    String? error;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          title: const Text('Outstation Check In request'),
+          content: SizedBox(
+            width: 440,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: location, decoration: const InputDecoration(labelText: 'Work location name')),
+              TextField(controller: address, maxLines: 2, decoration: const InputDecoration(labelText: 'Work location address')),
+              TextField(controller: reason, maxLines: 3, decoration: const InputDecoration(labelText: 'Reason for outstation work')),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.date_range_outlined),
+                label: Text(dates == null ? 'Select work dates' : '${DateFormat('d MMM yyyy').format(dates!.start)} – ${DateFormat('d MMM yyyy').format(dates!.end)}'),
+                onPressed: () async {
+                  final picked = await showDateRangePicker(context: dialogContext, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 730)), initialDateRange: dates);
+                  if (picked != null) setDialogState(() => dates = picked);
+                },
+              ),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: const TextStyle(color: Colors.red))),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton(onPressed: () async {
+              if (location.text.trim().isEmpty || address.text.trim().isEmpty || reason.text.trim().length < 3 || dates == null) { setDialogState(() => error = 'Enter the location, reason, and work dates.'); return; }
+              try {
+                await _call('outstation-requests', token, post: true, payload: {'locationName': location.text.trim(), 'locationAddress': address.text.trim(), 'reason': reason.text.trim(), 'fromDate': DateFormat('yyyy-MM-dd').format(dates!.start), 'toDate': DateFormat('yyyy-MM-dd').format(dates!.end)});
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) _showPremiumToast(title: 'Request sent', message: 'Your outstation Check In request is awaiting Admin approval.', success: true);
+              } catch (e) { setDialogState(() => error = _message(e)); }
+            }, child: const Text('Send request')),
+          ],
+        ),
+      ),
+    );
+    location.dispose(); address.dispose(); reason.dispose();
   }
 
   Future<void> _toggleBreak() async {
@@ -1290,24 +1349,12 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                 Expanded(
                   child: Text(
                     _trackingActive
-                        ? 'Live tracking is active. Check In is available.'
-                        : (_workMode == 'Hybrid'
-                              ? 'Inside an office, Check In is available normally. Start tracking when working outside.'
-                              : 'Start live tracking to unlock Check In.'),
+                        ? 'Live tracking is active.'
+                        : 'Live tracking starts automatically when you Check In.',
                     style: const TextStyle(
                       color: employeeNavy,
                       fontWeight: FontWeight.w700,
                     ),
-                  ),
-                ),
-                FilledButton(
-                  onPressed: _trackingBusy ? null : _toggleLiveTracking,
-                  child: Text(
-                    _trackingBusy
-                        ? 'Saving…'
-                        : _trackingActive
-                        ? 'Stop Live Tracking'
-                        : 'Start Live Tracking',
                   ),
                 ),
               ],
@@ -1408,10 +1455,6 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                     _loading ||
                         _punching ||
                         _error != null ||
-                        (!_trackingActive &&
-                            _workMode == 'Field' &&
-                            _fieldTrackingEnabled &&
-                            !checkedIn) ||
                         !(actions['can_clock_in'] == true ||
                             actions['can_clock_out'] == true)
                     ? null
@@ -1710,8 +1753,8 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                       const SizedBox(height: 3),
                       Text(
                         _trackingActive
-                            ? 'Geo-fencing is active. Check In is unlocked.'
-                            : 'Enable geo-fencing to unlock Check In',
+                            ? 'Live tracking is active for this work session.'
+                            : 'Live tracking starts automatically when you Check In.',
                         style: GoogleFonts.inter(
                           color: employeeMuted,
                           fontSize: 11,
@@ -1720,18 +1763,6 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                _PremiumPressButton(
-                  label: _trackingBusy
-                      ? 'Saving'
-                      : (_trackingActive ? 'Disable' : 'Enable'),
-                  icon: Icons.arrow_forward_rounded,
-                  dark: true,
-                  backgroundColor: _trackingActive
-                      ? const Color(0xFF0F172A)
-                      : employeeBlue,
-                  onTap: _trackingBusy ? null : _toggleLiveTracking,
                 ),
               ],
             ),

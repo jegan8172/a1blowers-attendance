@@ -91,7 +91,15 @@ async function ensureAttendanceTables(db) {
     salary_mode: 'VARCHAR(16) NULL',
     correction_kind: 'VARCHAR(48) NULL',
     corrected_check_in_time: 'TIME NULL',
-    corrected_check_out_time: 'TIME NULL'
+    corrected_check_out_time: 'TIME NULL',
+    outstation_location_name: 'VARCHAR(160) NULL',
+    outstation_location_address: 'VARCHAR(500) NULL',
+    outstation_from_date: 'DATE NULL',
+    outstation_to_date: 'DATE NULL',
+    approved_from_date: 'DATE NULL',
+    approved_to_date: 'DATE NULL',
+    rejection_reason: 'VARCHAR(500) NULL',
+    cancelled_at: 'DATETIME NULL'
   };
   for (const [name, definition] of Object.entries(permissionRequired)) {
     if (!permissionExisting.has(name)) {

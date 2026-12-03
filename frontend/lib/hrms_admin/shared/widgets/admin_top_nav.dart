@@ -57,6 +57,7 @@ class AdminTopNav extends StatelessWidget {
     ('Payroll', '/admin/payroll'),
     ('Tracking', '/admin/tracking'),
     ('Chat', '/admin/chat'),
+    ('Overall Map', '/admin/overall-map'),
     ('Settings', '/admin/settings'),
   ];
 
@@ -478,6 +479,12 @@ class AdminMobileBottomNav extends StatelessWidget {
             ),
             _dockItem(
               context,
+              icon: Icons.map_outlined,
+              label: 'Overall Map',
+              route: '/admin/overall-map',
+            ),
+            _dockItem(
+              context,
               icon: Icons.settings_rounded,
               label: 'Settings',
               route: '/admin/settings',
@@ -614,6 +621,7 @@ class _DesktopNav extends StatelessWidget {
     '/admin/payroll' => Icons.account_balance_wallet_outlined,
     '/admin/tracking' => Icons.location_on_outlined,
     '/admin/chat' => Icons.chat_bubble_outline_rounded,
+    '/admin/overall-map' => Icons.map_outlined,
     _ => Icons.settings_outlined,
   };
 

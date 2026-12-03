@@ -4,6 +4,7 @@ const { normalizePhone } = require('../lib/employeePhone');
 const { employeeFilters } = require('../lib/employeeFilters');
 const attendancePolicy = require('../lib/attendancePolicy');
 const payrollController = require('./hrmsPayrollController');
+const { encryptPassword, decryptPassword, ensurePasswordViewSchema } = require('../lib/employeePasswordVault');
 const {
   createEmployeeAtomically,
   assertUniqueForUpdate,
@@ -407,6 +408,7 @@ async function create(req, res) {
     // Ensure this table before opening the transaction: CREATE/ALTER TABLE
     // statements can force an implicit commit in MySQL.
     await ensureCompensationTable();
+    await ensurePasswordViewSchema(db);
     const profile = await createEmployeeAtomically({
       pool: db,
       bcrypt: bcrypt,
@@ -422,7 +424,8 @@ async function create(req, res) {
         initials: name.split(/\s+/).map(function (part) { return part[0]; }).join('').slice(0, 3).toUpperCase()
       },
       adminId: req.user && req.user.id,
-      recordCompensation: recordCompensation
+      recordCompensation: recordCompensation,
+      encryptPassword: encryptPassword
     });
     return ok(res, { employee: toUi(profile), credentials: { username: username, email: email, password: password } }, 'Employee added');
   } catch (error) {
@@ -439,9 +442,26 @@ async function resetPassword(req, res) {
     if (password.length < 8) return fail(res, 400, 'Password must be at least 8 characters');
     const [rows] = await db.query('SELECT employee_user_id FROM hrms_employee_profiles WHERE id = ?', [Number(req.params.id)]);
     if (!rows[0] || !rows[0].employee_user_id) return fail(res, 404, 'Employee login not found');
-    await db.query('UPDATE employee_users SET password = ? WHERE id = ?', [await bcrypt.hash(password, 10), rows[0].employee_user_id]);
+    await ensurePasswordViewSchema(db);
+    await db.query('UPDATE employee_users SET password = ?, admin_password_ciphertext = ? WHERE id = ?', [await bcrypt.hash(password, 10), encryptPassword(password), rows[0].employee_user_id]);
     return ok(res, { password: password }, 'Password reset');
   } catch (error) { return fail(res, 500, error.message); }
+}
+
+async function revealPassword(req, res) {
+  try {
+    await ensurePasswordViewSchema(db);
+    const [rows] = await db.query(`SELECT p.employee_user_id, u.admin_password_ciphertext
+      FROM hrms_employee_profiles p INNER JOIN employee_users u ON u.id = p.employee_user_id
+      WHERE p.id = ?`, [Number(req.params.id)]);
+    if (!rows[0]) return fail(res, 404, 'Employee login not found');
+    const password = decryptPassword(rows[0].admin_password_ciphertext);
+    await db.query('INSERT INTO hrms_password_view_audit (employee_user_id, viewed_by) VALUES (?, ?)', [rows[0].employee_user_id, req.user.id]);
+    return ok(res, { password: password }, 'Password revealed');
+  } catch (error) {
+    if (String(error.message).includes('not available')) return fail(res, 409, error.message);
+    return fail(res, 500, 'Unable to reveal password');
+  }
 }
 
 async function deviceRequests(req, res) {
@@ -523,6 +543,7 @@ async function update(req, res) {
     // DDL is intentionally performed before the transaction because MySQL
     // can implicitly commit around CREATE/ALTER TABLE operations.
     await ensureCompensationTable();
+    await ensurePasswordViewSchema(db);
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [profileRows] = await connection.query(
@@ -582,6 +603,8 @@ async function update(req, res) {
     if (password) {
       updates.push('password = ?');
       values.push(await bcrypt.hash(password, 10));
+      updates.push('admin_password_ciphertext = ?');
+      values.push(encryptPassword(password));
     }
     values.push(employeeUserId);
     await connection.query(
@@ -813,6 +836,7 @@ module.exports = {
   list: list,
   create: create,
   resetPassword: resetPassword,
+  revealPassword: revealPassword,
   deviceRequests: deviceRequests,
   reviewDeviceRequest: reviewDeviceRequest,
   update: update,

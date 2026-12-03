@@ -812,12 +812,6 @@ class _TrackingViewState extends State<_TrackingView>
 
     final timeline = _ActivityTimeline(activities: activities);
 
-    final live = _LiveTrackingControl(
-      active: trackingActive,
-      busy: _trackingActionInProgress,
-      onToggle: toggleTracking,
-    );
-
     // Only Field and Hybrid employees receive field-tracking permission. The
     // backend performs the same authorization before saving a comment.
     final comments = const TrackingCommentsSection();
@@ -846,11 +840,9 @@ class _TrackingViewState extends State<_TrackingView>
           mapController: _mapController,
         ),
         active: trackingActive,
-        busy: _trackingActionInProgress,
         distance: distance,
         duration: duration,
         avgSpeed: avgSpeed,
-        onToggle: toggleTracking,
         mapController: _mapController,
         recenterTarget: _trackingMapCenter,
         recenterZoom:
@@ -949,8 +941,6 @@ class _TrackingViewState extends State<_TrackingView>
                   ),
                   const SizedBox(height: 12),
                   timeline,
-                  const SizedBox(height: 18),
-                  if (_fieldTrackingEnabled) live,
                 ],
               ),
             ),
@@ -1306,11 +1296,9 @@ class _PremiumLiveMapCard extends StatelessWidget {
   const _PremiumLiveMapCard({
     required this.map,
     required this.active,
-    required this.busy,
     required this.distance,
     required this.duration,
     required this.avgSpeed,
-    required this.onToggle,
     required this.mapController,
     required this.recenterTarget,
     required this.recenterZoom,
@@ -1318,11 +1306,9 @@ class _PremiumLiveMapCard extends StatelessWidget {
 
   final Widget map;
   final bool active;
-  final bool busy;
   final String distance;
   final String duration;
   final String avgSpeed;
-  final VoidCallback onToggle;
   final ValueNotifier<GoogleMapController?> mapController;
   final LatLng recenterTarget;
   final double recenterZoom;
@@ -1452,35 +1438,6 @@ class _PremiumLiveMapCard extends StatelessWidget {
                     color: Color(0xFFDCEBFF),
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: busy ? null : onToggle,
-                style: FilledButton.styleFrom(
-                  backgroundColor: active
-                      ? const Color(0xFFE9262D)
-                      : employeeBlue,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(0, 42),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                ),
-                icon: Icon(
-                  active
-                      ? Icons.stop_circle_outlined
-                      : Icons.play_circle_outline_rounded,
-                  size: 17,
-                ),
-                label: Text(
-                  busy
-                      ? (active ? 'Stopping…' : 'Starting…')
-                      : (active ? 'Stop' : 'Start Tracking'),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
@@ -2386,59 +2343,6 @@ class _TimelineRow extends StatelessWidget {
         ),
         Expanded(
           child: Text(label, style: const TextStyle(color: employeeMuted)),
-        ),
-      ],
-    ),
-  );
-}
-
-class _LiveTrackingControl extends StatelessWidget {
-  const _LiveTrackingControl({
-    required this.active,
-    required this.busy,
-    required this.onToggle,
-  });
-  final bool active;
-  final bool busy;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: active ? const Color(0xFFEAF9F4) : const Color(0xFFF5F7FB),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(
-        color: active ? const Color(0xFFCAEDE1) : employeeLine,
-      ),
-    ),
-    child: Column(
-      children: [
-        Text(
-          active ? '●  Live tracking active' : 'Live tracking is off',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: active ? employeeGreen : employeeMuted,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          onPressed: busy ? null : onToggle,
-          icon: Icon(
-            active ? Icons.stop_circle_outlined : Icons.play_circle_outline,
-          ),
-          label: Text(
-            busy
-                ? (active ? 'Stopping…' : 'Starting…')
-                : (active ? 'Stop Live Tracking' : 'Start Live Tracking'),
-          ),
-          style: FilledButton.styleFrom(
-            backgroundColor: active ? const Color(0xFFD84343) : employeeGreen,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          ),
         ),
       ],
     ),

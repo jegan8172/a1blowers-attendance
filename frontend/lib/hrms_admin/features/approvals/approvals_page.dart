@@ -100,11 +100,12 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
       : const [];
 
   List<_Request> get _visible {
-    final source = _category == 'leave' ? _leave : _category == 'device' ? _devices : _other;
+    final source = _category == 'leave' || _category == 'outstation' ? _leave : _category == 'device' ? _devices : _other;
     final query = _search.trim().toLowerCase();
     return source.where((r) {
       final kind = '${r.type} ${r.requestType}'.toLowerCase();
-      final matchesCategory = _category == 'leave' ||
+      final matchesCategory = (_category == 'leave' && r.requestType != 'outstation_check_in') ||
+          (_category == 'outstation' && r.requestType == 'outstation_check_in') ||
           (_category == 'permission' && kind.contains('permission')) ||
           (_category == 'device' && kind.contains('device')) ||
           (_category == 'extra' && !kind.contains('permission') && !kind.contains('device'));
@@ -124,9 +125,10 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   }
 
   int _count(String category) {
-    final source = category == 'leave' ? _leave : category == 'device' ? _devices : _other;
+    final source = category == 'leave' || category == 'outstation' ? _leave : category == 'device' ? _devices : _other;
     return source.where((r) {
-      if (category == 'leave') return true;
+      if (category == 'leave') return r.requestType != 'outstation_check_in';
+      if (category == 'outstation') return r.requestType == 'outstation_check_in';
       final kind = '${r.type} ${r.requestType}'.toLowerCase();
       return category == 'permission' ? kind.contains('permission') : category == 'device' ? kind.contains('device') : !kind.contains('permission') && !kind.contains('device');
     }).length;
@@ -142,6 +144,32 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
         return;
       }
       String? salaryMode;
+      String? rejectionReason;
+      String? approvedFromDate;
+      String? approvedToDate;
+      if (request.requestType == 'outstation_check_in' && status == 'Approved') {
+        final from = TextEditingController(text: request.requestedFromDate);
+        final to = TextEditingController(text: request.requestedToDate);
+        final range = await showDialog<List<String>>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('Approve outstation dates'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [Text('Requested: ${request.requestedFromDate} to ${request.requestedToDate}'), const SizedBox(height: 12), TextField(controller: from, decoration: const InputDecoration(labelText: 'Approved from (YYYY-MM-DD)', border: OutlineInputBorder())), const SizedBox(height: 12), TextField(controller: to, decoration: const InputDecoration(labelText: 'Approved to (YYYY-MM-DD)', border: OutlineInputBorder()))]),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(dialogContext, [from.text.trim(), to.text.trim()]), child: const Text('Approve'))],
+        ));
+        from.dispose(); to.dispose();
+        if (range == null) return;
+        approvedFromDate = range[0]; approvedToDate = range[1];
+      }
+      if (request.requestType == 'outstation_check_in' && status == 'Rejected') {
+        final controller = TextEditingController();
+        rejectionReason = await showDialog<String>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('Reject outstation request'),
+          content: TextField(controller: controller, minLines: 2, maxLines: 4, maxLength: 500, decoration: const InputDecoration(labelText: 'Reason for rejection', border: OutlineInputBorder())),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Reject'))],
+        ));
+        controller.dispose();
+        if (rejectionReason == null) return;
+        if (rejectionReason.length < 3) throw Exception('Enter a rejection reason of at least 3 characters.');
+      }
       final needsLegacyLeaveSalaryChoice = status == 'Approved' &&
           request.leaveType.isNotEmpty && request.leaveType != 'Earned Leave' &&
           request.hasPolicySnapshot != true;
@@ -171,7 +199,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
         ));
         if (salaryMode == null) return;
       }
-      await HrmsApprovalsApi.review(request.requestId, status, salaryMode: salaryMode);
+      await HrmsApprovalsApi.review(request.requestId, status, salaryMode: salaryMode, rejectionReason: rejectionReason, approvedFromDate: approvedFromDate, approvedToDate: approvedToDate);
       await _load();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${request.name}\'s request was ${status.toLowerCase()}.'), behavior: SnackBarBehavior.floating));
@@ -244,7 +272,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
 
   Widget _categoryTabs() => _Categories(
     active: _category,
-    counts: {'leave': _count('leave'), 'permission': _count('permission'), 'device': _count('device'), 'extra': _count('extra')},
+    counts: {'leave': _count('leave'), 'outstation': _count('outstation'), 'permission': _count('permission'), 'device': _count('device'), 'extra': _count('extra')},
     onChanged: (value) => setState(() { _category = value; _selectedId = null; }),
   );
 
@@ -307,7 +335,7 @@ class _Control extends StatelessWidget { const _Control({required this.icon, req
 class _Categories extends StatelessWidget {
   const _Categories({required this.active, required this.counts, required this.onChanged}); final String active; final Map<String, int> counts; final ValueChanged<String> onChanged;
   @override Widget build(BuildContext context) {
-    const items = [('leave', 'Leave', Icons.calendar_month_outlined), ('permission', 'Permission', Icons.schedule_outlined), ('device', 'Device Requests', Icons.laptop_mac_outlined), ('extra', 'Clock-in Correction', Icons.timer_outlined)];
+    const items = [('leave', 'Leave', Icons.calendar_month_outlined), ('outstation', 'Outstation Check In', Icons.business_center_outlined), ('permission', 'Permission', Icons.schedule_outlined), ('device', 'Device Requests', Icons.laptop_mac_outlined), ('extra', 'Clock-in Correction', Icons.timer_outlined)];
     return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: items.map((item) => Padding(padding: const EdgeInsets.only(right: 12), child: _Category(active: active == item.$1, icon: item.$3, label: item.$2, count: counts[item.$1] ?? 0, onTap: () => onChanged(item.$1)))).toList()));
   }
 }
@@ -415,6 +443,6 @@ class _PageButton extends StatelessWidget { const _PageButton(this.icon, {this.t
 class _Empty extends StatelessWidget { const _Empty(); @override Widget build(BuildContext context) => const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.inbox_outlined, size: 38, color: Color(0xFF9FAEC3)), SizedBox(height: 10), Text('No approval requests match these filters.', style: TextStyle(color: _C.muted))])); }
 class _Error extends StatelessWidget { const _Error({required this.message, required this.onRetry}); final String message; final VoidCallback onRetry; @override Widget build(BuildContext context) => Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [Text(message, textAlign: TextAlign.center, style: const TextStyle(color: _C.muted)), const SizedBox(height: 14), FilledButton(onPressed: onRetry, style: FilledButton.styleFrom(backgroundColor: _C.red), child: const Text('Retry'))]))); }
 
-class _Request { const _Request({required this.requestId, required this.name, required this.id, required this.type, required this.requestType, required this.leaveType, required this.dates, required this.dayRange, required this.duration, required this.reason, required this.status, required this.hasPolicySnapshot, this.correctionKind = '', this.correctedCheckIn = '', this.correctedCheckOut = ''}); final int requestId; final String name, id, type, requestType, leaveType, dates, dayRange, duration, reason, status, correctionKind, correctedCheckIn, correctedCheckOut; final bool hasPolicySnapshot; String get initials { final words = name.trim().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList(); return words.isEmpty ? '?' : words.take(2).map((word) => word[0].toUpperCase()).join(); } factory _Request.fromApi(Map<String, dynamic> json) => _Request(requestId: json['id'] is int ? json['id'] as int : int.tryParse('${json['id']}') ?? 0, name: '${json['name'] ?? ''}', id: '${json['employeeCode'] ?? ''}', type: '${json['type'] ?? 'Request'}', requestType: '${json['requestType'] ?? ''}', leaveType: '${json['leaveType'] ?? ''}', dates: '${json['dates'] ?? ''}', dayRange: '${json['dayRange'] ?? ''}', duration: '${json['duration'] ?? ''}', reason: '${json['reason'] ?? ''}', status: '${json['status'] ?? 'Pending'}', hasPolicySnapshot: json['hasPolicySnapshot'] == true, correctionKind: '${json['correctionKind'] ?? ''}', correctedCheckIn: '${json['correctedCheckIn'] ?? ''}', correctedCheckOut: '${json['correctedCheckOut'] ?? ''}'); }
+class _Request { const _Request({required this.requestId, required this.name, required this.id, required this.type, required this.requestType, required this.leaveType, required this.dates, required this.dayRange, required this.duration, required this.reason, required this.status, required this.hasPolicySnapshot, this.correctionKind = '', this.correctedCheckIn = '', this.correctedCheckOut = '', this.requestedFromDate = '', this.requestedToDate = ''}); final int requestId; final String name, id, type, requestType, leaveType, dates, dayRange, duration, reason, status, correctionKind, correctedCheckIn, correctedCheckOut, requestedFromDate, requestedToDate; final bool hasPolicySnapshot; String get initials { final words = name.trim().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList(); return words.isEmpty ? '?' : words.take(2).map((word) => word[0].toUpperCase()).join(); } factory _Request.fromApi(Map<String, dynamic> json) => _Request(requestId: json['id'] is int ? json['id'] as int : int.tryParse('${json['id']}') ?? 0, name: '${json['name'] ?? ''}', id: '${json['employeeCode'] ?? ''}', type: '${json['type'] ?? 'Request'}', requestType: '${json['requestType'] ?? ''}', leaveType: '${json['leaveType'] ?? ''}', dates: '${json['dates'] ?? ''}', dayRange: '${json['dayRange'] ?? ''}', duration: '${json['duration'] ?? ''}', reason: '${json['reason'] ?? ''}', status: '${json['status'] ?? 'Pending'}', hasPolicySnapshot: json['hasPolicySnapshot'] == true, correctionKind: '${json['correctionKind'] ?? ''}', correctedCheckIn: '${json['correctedCheckIn'] ?? ''}', correctedCheckOut: '${json['correctedCheckOut'] ?? ''}', requestedFromDate: '${json['requestedFromDate'] ?? ''}', requestedToDate: '${json['requestedToDate'] ?? ''}'); }
 
 const _head = TextStyle(color: _C.muted, fontSize: 12, fontWeight: FontWeight.w700);

@@ -1,3 +1,5 @@
+const { encryptPassword: encryptForAdminView } = require('./employeePasswordVault');
+
 function conflict(message) {
   const error = new Error(message);
   error.status = 409;
@@ -71,7 +73,7 @@ async function assertUniqueForUpdate(connection, input, { profileId, employeeUse
   if (Number(matches.username_exists)) throw conflict('Username already exists');
 }
 
-async function createEmployeeAtomically({ pool, bcrypt, input, adminId, recordCompensation }) {
+async function createEmployeeAtomically({ pool, bcrypt, input, adminId, recordCompensation, encryptPassword = encryptForAdminView }) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -79,8 +81,8 @@ async function createEmployeeAtomically({ pool, bcrypt, input, adminId, recordCo
 
     const hashedPassword = await bcrypt.hash(input.password, 10);
     const [userResult] = await connection.query(
-      "INSERT INTO employee_users (first_name, last_name, full_name, email, username, password, role, user_type, is_active, staff_id, initials) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-      [input.firstName, input.lastName, input.name, input.email, input.username, hashedPassword, input.employeeType === 'Administrator' ? 'Administrator' : input.department, input.userType || (input.employeeType === 'Administrator' ? 'admin' : 'employee'), input.code, input.initials]
+      "INSERT INTO employee_users (first_name, last_name, full_name, email, username, password, admin_password_ciphertext, role, user_type, is_active, staff_id, initials) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+      [input.firstName, input.lastName, input.name, input.email, input.username, hashedPassword, encryptPassword(input.password), input.employeeType === 'Administrator' ? 'Administrator' : input.department, input.userType || (input.employeeType === 'Administrator' ? 'admin' : 'employee'), input.code, input.initials]
     );
     const [profileResult] = await connection.query(
       'INSERT INTO hrms_employee_profiles (employee_user_id, employee_code, full_name, email, phone, department, designation, work_mode, employee_type, overtime_eligible, gender, employment_status, joining_date, monthly_salary, salary_type, flexible_cycle_start_day, flexible_cycle_end_day, flexible_cycle_start_date, flexible_cycle_end_date, tracking_template_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

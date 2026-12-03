@@ -242,6 +242,26 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  static Future<String?> requestPasswordReset(String identifier) async {
+    if (identifier.trim().isEmpty) return 'Enter your username or email.';
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/auth/forgot-password-request'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'identifier': identifier.trim()}),
+          )
+          .timeout(const Duration(seconds: 15));
+      final decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
+      final data = decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+      return data['success'] == true && response.statusCode < 400
+          ? null
+          : (data['message']?.toString() ?? 'Unable to submit the request.');
+    } catch (_) {
+      return 'Unable to connect to server.';
+    }
+  }
+
   /// Updates the signed-in session after a profile edit.  Widgets in the
   /// attendance and task areas listen to this service, so they receive the
   /// same identity immediately without another login.

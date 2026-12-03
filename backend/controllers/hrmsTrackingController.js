@@ -887,11 +887,16 @@ async function ping(req, res) {
 
 async function liveOverview(req, res) {
   try {
+    const date = String(req.query.date || policy.todayIstDate()).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(res, 400, 'date must be YYYY-MM-DD');
     const [profiles] = await db.query(`
-      SELECT id, employee_user_id, full_name, employee_code, work_mode
-      FROM hrms_employee_profiles
-      WHERE employment_status <> 'Inactive'
-    `);
+      SELECT p.id, p.employee_user_id, p.full_name, p.employee_code, p.work_mode,
+             a.check_in_at, a.check_out_at
+      FROM hrms_employee_profiles p
+      LEFT JOIN attendance_records a ON a.employee_id = p.employee_user_id
+        AND a.attendance_date = ? AND a.check_in_at IS NOT NULL
+      WHERE p.employment_status <> 'Inactive'
+    `, [date]);
     const userIds = profiles.map(function (row) { return row.employee_user_id; }).filter(Boolean);
 
     const [sessionResult, attendanceResult] = userIds.length
@@ -899,8 +904,9 @@ async function liveOverview(req, res) {
           db.query(
             `SELECT employee_user_id, session_mode
              FROM hrms_field_tracking_sessions
-             WHERE employee_user_id IN (?) AND is_active = 1`,
-            [userIds]
+             WHERE employee_user_id IN (?)
+               AND (is_active = 1 OR DATE(started_at) = ? OR DATE(stopped_at) = ?)`,
+            [userIds, date, date]
           ),
           db.query(
             `SELECT employee_id
@@ -909,7 +915,7 @@ async function liveOverview(req, res) {
                AND attendance_date = ?
                AND check_in_at IS NOT NULL
                AND check_out_at IS NULL`,
-            [userIds, policy.todayIstDate()]
+            [userIds, date]
           ),
         ])
       : [[[]], [[]]];
@@ -918,6 +924,12 @@ async function liveOverview(req, res) {
     const sessionModeMap = new Map();
     activeSessions.forEach(function (row) { sessionModeMap.set(Number(row.employee_user_id), row.session_mode); });
     const activeAttendanceIds = new Set(openAttendance.map(function (row) { return Number(row.employee_id); }));
+    const [approvedLeaves] = userIds.length
+      ? await db.query(`SELECT employee_id FROM attendance_permission_requests
+          WHERE employee_id IN (?) AND status = 'approved' AND request_date = ?
+            AND request_type IN ('leave','risk_leave','annual_leave','sick_leave','personal_leave','casual_leave','earned_leave','optional_holiday')`, [userIds, date])
+      : [[]];
+    const leaveIds = new Set(approvedLeaves.map(function (row) { return Number(row.employee_id); }));
 
     const [latestPings] = userIds.length
       ? await db.query(
@@ -926,24 +938,28 @@ async function liveOverview(req, res) {
            INNER JOIN (
              SELECT employee_user_id, MAX(recorded_at) AS max_time
              FROM hrms_location_pings
-             WHERE employee_user_id IN (?)
+             WHERE employee_user_id IN (?) AND DATE(recorded_at) = ?
              GROUP BY employee_user_id
            ) latest
            ON latest.employee_user_id = p.employee_user_id AND latest.max_time = p.recorded_at`,
-          [userIds]
+          [userIds, date]
         )
       : [[]];
     const pingMap = new Map();
     latestPings.forEach(function (row) { pingMap.set(Number(row.employee_user_id), row); });
 
     let activeNow = 0;
-    const counts = { office: 0, home: 0, field: 0 };
+    const counts = { office: 0, home: 0, field: 0, inactive: 0 };
 
-    const items = profiles.map(function (profile) {
+    const items = profiles.reduce(function (result, profile) {
       const uid = profile.employee_user_id ? Number(profile.employee_user_id) : null;
-      const sessionMode = uid ? sessionModeMap.get(uid) : null;
       const workMode = String(profile.work_mode || 'Office');
-      const status = sessionMode === 'office_tracking'
+      const inactive = date === policy.todayIstDate() &&
+        ['Office', 'Hybrid'].includes(workMode) && !profile.check_in_at &&
+        uid != null && !leaveIds.has(uid);
+      if (!profile.check_in_at && !inactive) return result;
+      const sessionMode = uid ? sessionModeMap.get(uid) : null;
+      const status = inactive ? 'inactive' : sessionMode === 'office_tracking'
         ? 'office'
         : sessionMode === 'field_tracking'
           ? 'field'
@@ -955,10 +971,10 @@ async function liveOverview(req, res) {
       const ping = uid ? pingMap.get(uid) : null;
       counts[status] = (counts[status] || 0) + 1;
 
-      const isActive = uid != null && activeAttendanceIds.has(uid);
+      const isActive = date === policy.todayIstDate() && uid != null && activeAttendanceIds.has(uid);
       if (isActive) activeNow += 1;
 
-      return {
+      result.push({
         employeeUserId: uid,
         name: String(profile.full_name || '').trim(),
         employeeCode: profile.employee_code,
@@ -968,14 +984,18 @@ async function liveOverview(req, res) {
         address: ping ? ping.address : null,
         lastUpdated: ping ? ping.recorded_at : null,
         active: isActive,
-      };
-    });
+        offDuty: !isActive && profile.check_out_at != null,
+        inactive: inactive,
+      });
+      return result;
+    }, []);
 
     return ok(res, {
       counts: {
         office: counts.office || 0,
         home: counts.home || 0,
         field: counts.field || 0,
+        inactive: counts.inactive || 0,
         activeNow: activeNow,
       },
       items: items,
@@ -983,6 +1003,54 @@ async function liveOverview(req, res) {
   } catch (error) {
     console.error('GET /hrms/tracking/live', error);
     return fail(res, 500, error.message);
+  }
+}
+
+async function overallMap(req, res) {
+  try {
+    const date = policy.todayIstDate();
+    const [officeRows, hybridRows] = await Promise.all([
+      db.query(`SELECT p.employee_user_id, p.full_name, p.employee_code, l.latitude, l.longitude, l.address, l.recorded_at
+        FROM hrms_employee_profiles p
+        INNER JOIN attendance_records a ON a.employee_id = p.employee_user_id
+          AND a.attendance_date = ? AND a.check_in_at IS NOT NULL
+        INNER JOIN hrms_location_pings l ON l.employee_user_id = p.employee_user_id
+        INNER JOIN (
+          SELECT employee_user_id, MAX(recorded_at) AS recorded_at
+          FROM hrms_location_pings WHERE DATE(recorded_at) = ? GROUP BY employee_user_id
+        ) latest ON latest.employee_user_id = l.employee_user_id AND latest.recorded_at = l.recorded_at
+        WHERE p.employment_status <> 'Inactive' AND p.work_mode = 'Office'`, [date, date]),
+      db.query(`SELECT p.employee_user_id, p.full_name, p.employee_code, l.latitude, l.longitude, l.address, l.recorded_at
+        FROM hrms_employee_profiles p
+        INNER JOIN attendance_records a ON a.employee_id = p.employee_user_id
+          AND a.attendance_date = ? AND a.check_in_at IS NOT NULL
+        INNER JOIN hrms_location_pings l ON l.employee_user_id = p.employee_user_id
+          AND DATE(l.recorded_at) = ?
+        WHERE p.employment_status <> 'Inactive' AND p.work_mode = 'Hybrid'
+        ORDER BY p.employee_user_id, l.recorded_at ASC`, [date, date]),
+    ]);
+    const office = officeRows[0].map(function (row) {
+      return {
+        employeeUserId: Number(row.employee_user_id), name: String(row.full_name || '').trim(),
+        employeeCode: row.employee_code, latitude: Number(row.latitude), longitude: Number(row.longitude),
+        address: row.address || null, lastUpdated: row.recorded_at,
+      };
+    });
+    const grouped = new Map();
+    hybridRows[0].forEach(function (row) {
+      const id = Number(row.employee_user_id);
+      let route = grouped.get(id);
+      if (!route) {
+        route = { employeeUserId: id, name: String(row.full_name || '').trim(), employeeCode: row.employee_code, points: [], lastUpdated: row.recorded_at };
+        grouped.set(id, route);
+      }
+      route.points.push({ latitude: Number(row.latitude), longitude: Number(row.longitude), recordedAt: row.recorded_at, address: row.address || null });
+      route.lastUpdated = row.recorded_at;
+    });
+    return ok(res, { date: date, office: office, hybridRoutes: Array.from(grouped.values()) });
+  } catch (error) {
+    console.error('GET /hrms/tracking/overall-map', error);
+    return fail(res, 500, 'Unable to load overall map');
   }
 }
 
@@ -2131,6 +2199,7 @@ module.exports = {
   setStatus,
   ping,
   liveOverview,
+  overallMap,
   routeHistory,
   invalidateRoute,
   myRouteHistoryList,

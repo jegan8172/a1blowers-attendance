@@ -9,6 +9,7 @@ enum AdminNavItem {
   payroll('Payroll', '/admin/payroll'),
   tracking('Tracking', '/admin/tracking'),
   chat('Chat', '/admin/chat'),
+  overallMap('Overall Map', '/admin/overall-map'),
   settings('Settings', '/admin/settings');
 
   final String label;

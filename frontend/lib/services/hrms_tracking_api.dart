@@ -282,12 +282,23 @@ class HrmsTrackingApi {
     return map;
   }
 
-  static Future<Map<String, dynamic>> live() async {
+  static Future<Map<String, dynamic>> live({String? date}) async {
+    final uri = Uri.parse('${ApiConfig.baseUrl}/hrms/tracking/live').replace(
+      queryParameters: date == null ? null : {'date': date},
+    );
     final response = await http.get(
-      Uri.parse('${ApiConfig.baseUrl}/hrms/tracking/live'),
+      uri,
       headers: await _headers(),
     );
 
+    return _decode(response);
+  }
+
+  static Future<Map<String, dynamic>> overallMap() async {
+    final response = await http.get(
+      Uri.parse('${ApiConfig.baseUrl}/hrms/tracking/overall-map'),
+      headers: await _headers(),
+    );
     return _decode(response);
   }
 

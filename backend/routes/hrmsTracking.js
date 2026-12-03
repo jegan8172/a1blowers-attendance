@@ -31,6 +31,7 @@ router.get('/admin-comments', hrms.requireAdmin, hrms.adminTrackingComments);
 // Admin dashboard views
 router.get('/', hrms.requireAdmin, hrms.list);
 router.get('/live', hrms.requireAdmin, hrms.liveOverview);
+router.get('/overall-map', hrms.requireAdmin, hrms.overallMap);
 router.get('/route/my/history', hrms.myRouteHistoryList);
 router.get('/route/my', hrms.myRouteHistory);
 router.post('/route/:employeeUserId/invalidate', hrms.requireAdmin, hrms.invalidateRoute);
@@ -69,6 +70,14 @@ router.get('/field-session/summary', hrms.getFieldSessionSummary);
 router.get('/field-session/timeline', hrms.getFieldSessionTimeline);
 router.get('/field-session', hrms.getMyFieldSession);
 router.post('/field-session/start', hrms.startFieldTracking);
-router.post('/field-session/stop', hrms.stopFieldTracking);
+// A tracking session is now owned by attendance: it begins with Check In and
+// is closed atomically by Check Out. Keep the endpoint explicit so older app
+// builds cannot silently end an active employee session.
+router.post('/field-session/stop', (_req, res) =>
+  res.status(403).json({
+    success: false,
+    message: 'Live tracking ends automatically when you check out.',
+  }),
+);
 
 module.exports = router;

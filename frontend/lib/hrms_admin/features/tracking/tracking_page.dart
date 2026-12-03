@@ -75,6 +75,7 @@ class TrackingPage extends StatefulWidget {
 class _TrackingPageState extends State<TrackingPage> {
   bool _openedSettingsAction = false;
   String mode = 'Field';
+  DateTime _selectedDate = DateUtils.dateOnly(DateTime.now());
 
   static const _modeStorageKey = 'admin_tracking_last_mode';
   static const _pollInterval = Duration(seconds: 30);
@@ -100,7 +101,9 @@ class _TrackingPageState extends State<TrackingPage> {
     super.initState();
     _loadMode();
     _load();
-    _pollTimer = Timer.periodic(_pollInterval, (_) => _load(silent: true));
+    _pollTimer = Timer.periodic(_pollInterval, (_) {
+      if (DateUtils.isSameDay(_selectedDate, DateTime.now())) _load(silent: true);
+    });
   }
 
   @override
@@ -199,7 +202,7 @@ class _TrackingPageState extends State<TrackingPage> {
     }
     try {
       final results = await Future.wait([
-        HrmsTrackingApi.live(),
+        HrmsTrackingApi.live(date: DateFormat('yyyy-MM-dd').format(_selectedDate)),
         HrmsTrackingApi.trackingSettings(),
       ]);
       final data = results[0];
@@ -273,6 +276,20 @@ class _TrackingPageState extends State<TrackingPage> {
     );
   }
 
+  Future<void> _pickTrackingDate() async {
+    final picked = await showDatePicker(context: context, initialDate: _selectedDate, firstDate: DateTime(2020), lastDate: DateTime.now());
+    if (picked == null || !mounted) return;
+    setState(() { _selectedDate = DateUtils.dateOnly(picked); selectedEmployee = null; if (!DateUtils.isSameDay(_selectedDate, DateTime.now()) && mode == 'Inactive') mode = 'Field'; });
+    await _load();
+  }
+
+  Future<void> _shiftTrackingDate(int days) async {
+    final next = _selectedDate.add(Duration(days: days));
+    if (next.isAfter(DateUtils.dateOnly(DateTime.now()))) return;
+    setState(() { _selectedDate = next; selectedEmployee = null; if (!DateUtils.isSameDay(_selectedDate, DateTime.now()) && mode == 'Inactive') mode = 'Field'; });
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.inSettingsDialog) return const SizedBox.shrink();
@@ -327,8 +344,16 @@ class _TrackingPageState extends State<TrackingPage> {
                             ),
                           ],
                           const SizedBox(height: 20),
+                          _TrackingDateSelector(
+                            date: _selectedDate,
+                            onPrevious: () => _shiftTrackingDate(-1),
+                            onNext: _selectedDate.isBefore(DateUtils.dateOnly(DateTime.now())) ? () => _shiftTrackingDate(1) : null,
+                            onPick: _pickTrackingDate,
+                          ),
+                          const SizedBox(height: 12),
                           _TrackingWorkspace(
                             mode: mode,
+                            showInactive: DateUtils.isSameDay(_selectedDate, DateTime.now()),
                             employees: _visibleEmployees,
                             lastLoadedAt: lastLoadedAt,
                             onModeChanged: (value) => _setMode(value),
@@ -972,9 +997,27 @@ class _TrackingKpi extends StatelessWidget {
   }
 }
 
+class _TrackingDateSelector extends StatelessWidget {
+  const _TrackingDateSelector({required this.date, required this.onPrevious, required this.onNext, required this.onPick});
+  final DateTime date;
+  final VoidCallback onPrevious, onPick;
+  final VoidCallback? onNext;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      IconButton(onPressed: onPrevious, icon: const Icon(Icons.chevron_left_rounded), tooltip: 'Previous day'),
+      OutlinedButton.icon(onPressed: onPick, icon: const Icon(Icons.calendar_today_outlined, size: 17), label: Text(DateFormat('dd MMM yyyy').format(date))),
+      IconButton(onPressed: onNext, icon: const Icon(Icons.chevron_right_rounded), tooltip: 'Next day'),
+    ],
+  );
+}
+
 class _TrackingWorkspace extends StatelessWidget {
   const _TrackingWorkspace({
     required this.mode,
+    required this.showInactive,
     required this.employees,
     required this.lastLoadedAt,
     required this.onModeChanged,
@@ -986,6 +1029,7 @@ class _TrackingWorkspace extends StatelessWidget {
     required this.officeFocusRequest,
   });
   final String mode;
+  final bool showInactive;
   final List<_TrackedEmployee> employees;
   final DateTime? lastLoadedAt;
   final ValueChanged<String> onModeChanged;
@@ -1016,6 +1060,7 @@ class _TrackingWorkspace extends StatelessWidget {
         final stacked = constraints.maxWidth < 1050;
         final map = _MapPanel(
           mode: mode,
+          showInactive: showInactive,
           employees: employees,
           onModeChanged: onModeChanged,
           onViewRoute: onViewRoute,
@@ -1059,6 +1104,7 @@ class _TrackingWorkspace extends StatelessWidget {
 class _MapPanel extends StatelessWidget {
   const _MapPanel({
     required this.mode,
+    required this.showInactive,
     required this.employees,
     required this.onModeChanged,
     required this.onViewRoute,
@@ -1068,6 +1114,7 @@ class _MapPanel extends StatelessWidget {
     this.fillHeight = false,
   });
   final String mode;
+  final bool showInactive;
   final List<_TrackedEmployee> employees;
   final ValueChanged<String> onModeChanged;
   final ValueChanged<_TrackedEmployee> onViewRoute;
@@ -1087,7 +1134,7 @@ class _MapPanel extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 340),
             child: Row(
               children: [
-                for (final item in ['Office', 'Field']) ...[
+                for (final item in ['Office', 'Field', if (showInactive) 'Inactive']) ...[
                   if (item != 'Office') const SizedBox(width: 10),
                   Expanded(
                     child: _ModeButton(
@@ -1110,7 +1157,9 @@ class _MapPanel extends StatelessWidget {
     ),
   );
 
-  Widget get _map => selectedEmployee == null
+  Widget get _map => mode == 'Inactive'
+      ? const _InactiveMapState()
+      : selectedEmployee == null
       ? _LiveMap(
           employees: employees,
           onViewRoute: onViewRoute,
@@ -1118,6 +1167,21 @@ class _MapPanel extends StatelessWidget {
           officeFocusRequest: officeFocusRequest,
         )
       : _SelectedRouteMap(employee: selectedEmployee!);
+}
+
+class _InactiveMapState extends StatelessWidget {
+  const _InactiveMapState();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    alignment: Alignment.center,
+    decoration: BoxDecoration(color: const Color(0xFFF7F9FD), borderRadius: BorderRadius.circular(12)),
+    child: const Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.location_off_outlined, color: Color(0xFF8A97AA), size: 34),
+      SizedBox(height: 10),
+      Text('No active location for inactive employees', style: TextStyle(color: Color(0xFF657087), fontWeight: FontWeight.w600)),
+    ]),
+  );
 }
 
 class _RouteActivityDialog extends StatefulWidget {
@@ -1895,7 +1959,7 @@ class _MobileTrackedList extends StatelessWidget {
                               ),
                             ),
                           ),
-                          _ActiveBadge(active: employee.active),
+                          _ActiveBadge(active: employee.active, offDuty: employee.offDuty),
                         ],
                       ),
                       const SizedBox(height: 5),
@@ -1922,9 +1986,9 @@ class _MobileTrackedList extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  onPressed: () => onViewRoute(employee),
-                  icon: const Icon(
-                    Icons.map_outlined,
+                  onPressed: () => employee.inactive ? onOpenEmployee(employee) : onViewRoute(employee),
+                  icon: Icon(
+                    employee.inactive ? Icons.info_outline : Icons.map_outlined,
                     color: HrmsColors.blue,
                     size: 23,
                   ),
@@ -2099,10 +2163,16 @@ class _TrackingRow extends StatelessWidget {
             ],
           ),
         ),
-        _TrackingCell(width: 110, child: _ActiveBadge(active: employee.active)),
+        _TrackingCell(width: 110, child: _ActiveBadge(active: employee.active, offDuty: employee.offDuty)),
         _TrackingCell(
           width: 120,
-          child: Row(
+          child: employee.inactive
+              ? IconButton(
+                  tooltip: 'View attendance details',
+                  onPressed: () => onOpenEmployee(employee),
+                  icon: const Icon(Icons.info_outline, color: HrmsColors.blue, size: 22),
+                )
+              : Row(
             children: [
               IconButton(
                 tooltip: 'Show route on map',
@@ -2145,8 +2215,9 @@ class _TrackingCell extends StatelessWidget {
 }
 
 class _ActiveBadge extends StatelessWidget {
-  const _ActiveBadge({required this.active});
+  const _ActiveBadge({required this.active, this.offDuty = false});
   final bool active;
+  final bool offDuty;
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
@@ -2155,7 +2226,7 @@ class _ActiveBadge extends StatelessWidget {
       borderRadius: BorderRadius.circular(5),
     ),
     child: Text(
-      active ? 'Active' : 'Inactive',
+      active ? 'Active' : (offDuty ? 'Off duty' : 'Inactive'),
       style: TextStyle(
         color: active ? const Color(0xFF177020) : const Color(0xFF657087),
         fontSize: 11,
@@ -2175,6 +2246,8 @@ class _TrackedEmployee {
     required this.id,
     required this.mode,
     required this.active,
+    required this.offDuty,
+    required this.inactive,
     this.lat,
     this.lng,
     this.address,
@@ -2184,6 +2257,8 @@ class _TrackedEmployee {
   final int? employeeUserId;
   final String name, id, mode;
   final bool active;
+  final bool offDuty;
+  final bool inactive;
   final double? lat, lng;
   final String? address;
   final DateTime? lastUpdated;
@@ -2205,6 +2280,8 @@ class _TrackedEmployee {
       id: (json['employeeCode'] ?? '').toString(),
       mode: mode,
       active: json['active'] == true,
+      offDuty: json['offDuty'] == true,
+      inactive: json['inactive'] == true,
       lat: (json['latitude'] as num?)?.toDouble(),
       lng: (json['longitude'] as num?)?.toDouble(),
       address: (json['address'] as String?)?.trim().isEmpty == true
@@ -2371,6 +2448,9 @@ class _EmployeeTrackingDetailsDialogState
   List<Map<String, dynamic>> _waitingReasons = const [];
   List<Map<String, dynamic>> _comments = const [];
   bool _sessionStoppedOnSelectedDate = false;
+  GoogleMapController? _commentMapController;
+  Map<String, dynamic>? _selectedComment;
+  bool _selectedCommentIsWaiting = false;
 
   List<LatLng> get _route => _routePoints;
 
@@ -2430,6 +2510,7 @@ class _EmployeeTrackingDetailsDialogState
             session != null &&
             session['isActive'] != true &&
             session['stoppedAt'] != null;
+        _selectedComment = null;
         _loading = false;
       });
     } catch (error) {
@@ -2556,6 +2637,18 @@ class _EmployeeTrackingDetailsDialogState
     return latitude == null || longitude == null
         ? 'Location not available'
         : '$latitude, $longitude';
+  }
+
+  void _focusComment(Map<String, dynamic> item, {required bool waiting}) {
+    final latitude = double.tryParse('${item['latitude'] ?? ''}');
+    final longitude = double.tryParse('${item['longitude'] ?? ''}');
+    if (latitude == null || longitude == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Location unavailable for this comment.')));
+      return;
+    }
+    setState(() { _selectedComment = item; _selectedCommentIsWaiting = waiting; });
+    _commentMapController?.animateCamera(CameraUpdate.newCameraPosition(CameraPosition(target: LatLng(latitude, longitude), zoom: 17)));
+    Future<void>.delayed(const Duration(milliseconds: 350), () => _commentMapController?.showMarkerInfoWindow(const MarkerId('selected-comment')));
   }
 
   @override
@@ -2793,7 +2886,7 @@ class _EmployeeTrackingDetailsDialogState
         ),
       );
     }
-    if (_route.isEmpty) {
+    if (_route.isEmpty && _selectedComment == null) {
       return Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -2813,11 +2906,17 @@ class _EmployeeTrackingDetailsDialogState
       child: Stack(
         children: [
           GoogleMap(
+            onMapCreated: (controller) => _commentMapController = controller,
             key: ValueKey(
               'details-${widget.employee.employeeUserId}-${DateFormat('yyyy-MM-dd').format(_selectedDate)}',
             ),
             initialCameraPosition: CameraPosition(
-              target: _route.first,
+              target: _route.isNotEmpty
+                  ? _route.first
+                  : LatLng(
+                      double.parse('${_selectedComment!['latitude']}'),
+                      double.parse('${_selectedComment!['longitude']}'),
+                    ),
               zoom: 14,
             ),
             mapToolbarEnabled: false,
@@ -2857,6 +2956,16 @@ class _EmployeeTrackingDetailsDialogState
                     BitmapDescriptor.hueAzure,
                   ),
                   infoWindow: const InfoWindow(title: 'Latest location update'),
+                ),
+              if (_selectedComment != null)
+                Marker(
+                  markerId: const MarkerId('selected-comment'),
+                  position: LatLng(double.parse('${_selectedComment!['latitude']}'), double.parse('${_selectedComment!['longitude']}')),
+                  icon: BitmapDescriptor.defaultMarkerWithHue(_selectedCommentIsWaiting ? BitmapDescriptor.hueOrange : BitmapDescriptor.hueViolet),
+                  infoWindow: InfoWindow(
+                    title: _selectedCommentIsWaiting ? 'Waiting Popup Comment' : 'Permanent Comment',
+                    snippet: '${_selectedComment!['reason'] ?? _selectedComment!['comment'] ?? ''}\n${_time(_selectedComment!['reasonSubmittedAt'] ?? _selectedComment!['createdAt'])} • ${_location(_selectedComment!)}',
+                  ),
                 ),
             },
           ),
@@ -3141,7 +3250,10 @@ class _EmployeeTrackingDetailsDialogState
         labels.length,
         (index) => Expanded(
           child: InkWell(
-            onTap: () => setState(() => _tab = index),
+            onTap: () => setState(() {
+              _tab = index;
+              _selectedComment = null;
+            }),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
@@ -3209,6 +3321,7 @@ class _EmployeeTrackingDetailsDialogState
                 detail: '${item['reason'] ?? 'No reason submitted'}',
                 icon: Icons.pause_circle_outline,
                 color: const Color(0xFFFF8400),
+                onTap: () => _focusComment(item, waiting: true),
               ),
             )
             .toList(),
@@ -3224,6 +3337,7 @@ class _EmployeeTrackingDetailsDialogState
               detail: _location(item),
               icon: Icons.comment_outlined,
               color: const Color(0xFF6B52D7),
+              onTap: () => _focusComment(item, waiting: false),
             ),
           )
           .toList(),
@@ -3261,7 +3375,10 @@ class _EmployeeTrackingDetailsDialogState
     required String detail,
     required IconData icon,
     required Color color,
-  }) => Padding(
+    VoidCallback? onTap,
+  }) => InkWell(
+    onTap: onTap,
+    child: Padding(
     padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
     child: Row(
       children: [
@@ -3303,6 +3420,7 @@ class _EmployeeTrackingDetailsDialogState
           ),
         ),
       ],
+    ),
     ),
   );
 }

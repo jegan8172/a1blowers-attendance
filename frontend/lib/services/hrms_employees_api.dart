@@ -144,6 +144,15 @@ class HrmsEmployeesApi {
     return _decode(response);
   }
 
+  static Future<String> revealPassword(int id) async {
+    final response = await http.get(
+      Uri.parse('${ApiConfig.baseUrl}/hrms/employees/$id/password'),
+      headers: await _headers(),
+    );
+    final data = _decode(response);
+    return data['password']?.toString() ?? '';
+  }
+
   static Future<Map<String, dynamic>> deviceRequests() async {
     final response = await http.get(
       Uri.parse('${ApiConfig.baseUrl}/hrms/employees/device-requests'),

@@ -801,12 +801,15 @@ async function computeRows(year, month, today, options) {
 function toKpis(items) {
   const withSalary = items.filter(function (item) { return item.monthlySalary; });
   const totalPayroll = withSalary.reduce(function (sum, item) { return sum + item.netPay; }, 0);
+  const totalEmployeeSalary = withSalary.reduce(function (sum, item) { return sum + Number(item.monthlySalary || 0); }, 0);
   const paid = items.filter(function (item) { return item.status === 'Paid'; }).length;
   const pending = items.filter(function (item) { return item.status === 'Pending'; }).length;
   const draft = items.filter(function (item) { return item.status === 'Draft'; }).length;
   return {
     totalPayroll: totalPayroll,
     totalPayrollLabel: formatSalary(totalPayroll || null),
+    totalEmployeeSalary: totalEmployeeSalary,
+    totalEmployeeSalaryLabel: formatSalary(totalEmployeeSalary || null),
     employees: items.length,
     paid: paid,
     pending: pending,
