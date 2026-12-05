@@ -483,54 +483,75 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
         padding: const EdgeInsets.fromLTRB(26, 26, 26, 26),
         body: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-            decoration: BoxDecoration(
-              color: clockOut
-                  ? const Color(0xFFF6F8FC)
-                  : const Color(0xFF1B2941),
-              border: Border.all(
-                color: clockOut ? employeeLine : const Color(0xFF295080),
-              ),
-              borderRadius: BorderRadius.circular(17),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.verified_outlined,
-                  size: 18,
-                  color: clockOut ? employeeBlue : const Color(0xFF9BC5FF),
+          child: Column(
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                decoration: BoxDecoration(
+                  color: clockOut
+                      ? const Color(0xFFF6F8FC)
+                      : const Color(0xFF1B2941),
+                  border: Border.all(
+                    color: clockOut ? employeeLine : const Color(0xFF295080),
+                  ),
+                  borderRadius: BorderRadius.circular(17),
                 ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    '$shiftName • $locationName',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: clockOut ? employeeMuted : const Color(0xFFE5F0FF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.verified_outlined,
+                      size: 18,
+                      color: clockOut ? employeeBlue : const Color(0xFF9BC5FF),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        '$shiftName • $locationName',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: clockOut ? employeeMuted : const Color(0xFFE5F0FF),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      shiftStart,
+                      style: TextStyle(
+                        color: clockOut ? employeeNavy : Colors.white,
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_workMode == 'Hybrid' && !clockOut) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: _punching ? null : _requestOutstationCheckIn,
+                    icon: const Icon(Icons.business_center_outlined, size: 19),
+                    label: const Text('Request Outstation Check In'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF67C7FF),
+                      foregroundColor: employeeNavy,
+                      disabledBackgroundColor: const Color(0xFF5D718E),
+                      disabledForegroundColor: const Color(0xFFC7D3E2),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  shiftStart,
-                  style: TextStyle(
-                    color: clockOut ? employeeNavy : Colors.white,
-                    fontSize: 12,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (_workMode == 'Hybrid')
-                  TextButton(
-                    onPressed: _punching ? null : _requestOutstationCheckIn,
-                    child: const Text('Request outstation'),
-                  ),
               ],
-            ),
+            ],
           ),
         ),
         actions: Row(
@@ -805,49 +826,183 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
     final token = _token;
     if (token == null || _punching) return;
     final location = TextEditingController();
-    final address = TextEditingController();
     final reason = TextEditingController();
     DateTimeRange? dates;
     String? error;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (_, setDialogState) => AlertDialog(
-          title: const Text('Outstation Check In request'),
-          content: SizedBox(
-            width: 440,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: location, decoration: const InputDecoration(labelText: 'Work location name')),
-              TextField(controller: address, maxLines: 2, decoration: const InputDecoration(labelText: 'Work location address')),
-              TextField(controller: reason, maxLines: 3, decoration: const InputDecoration(labelText: 'Reason for outstation work')),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.date_range_outlined),
-                label: Text(dates == null ? 'Select work dates' : '${DateFormat('d MMM yyyy').format(dates!.start)} – ${DateFormat('d MMM yyyy').format(dates!.end)}'),
-                onPressed: () async {
-                  final picked = await showDateRangePicker(context: dialogContext, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 730)), initialDateRange: dates);
-                  if (picked != null) setDialogState(() => dates = picked);
-                },
+        builder: (_, setDialogState) => EmployeeActionDialog(
+          title: 'Outstation request',
+          subtitle: 'Tell your admin where and when you will work outside the office.',
+          icon: Icons.business_center_outlined,
+          dark: true,
+          showTopAccent: true,
+          topAccent: const Color(0xFF67C7FF),
+          maxWidth: 500,
+          padding: const EdgeInsets.fromLTRB(26, 26, 26, 24),
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: location,
+                style: const TextStyle(color: Colors.white),
+                decoration: _outstationInputDecoration('Work location name'),
               ),
-              if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: const TextStyle(color: Colors.red))),
-            ]),
+              const SizedBox(height: 14),
+              TextField(
+                controller: reason,
+                maxLines: 3,
+                style: const TextStyle(color: Colors.white),
+                decoration: _outstationInputDecoration('Reason for outstation work'),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.date_range_outlined),
+                  label: Text(
+                    dates == null
+                        ? 'Select work dates'
+                        : '${DateFormat('d MMM yyyy').format(dates!.start)} – ${DateFormat('d MMM yyyy').format(dates!.end)}',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFE5F0FF),
+                    side: const BorderSide(color: Color(0xFF3D6A9F)),
+                    backgroundColor: const Color(0xFF162B4C),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                  ),
+                  onPressed: () async {
+                    final picked = await showDateRangePicker(
+                      context: dialogContext,
+                      firstDate: DateTime.now(),
+                      lastDate: DateTime.now().add(const Duration(days: 730)),
+                      initialDateRange: dates,
+                      builder: (context, child) {
+                        const accent = Color(0xFF67C7FF);
+                        const surface = Color(0xFF101D38);
+                        const inputSurface = Color(0xFF162B4C);
+                        final scheme = Theme.of(context).colorScheme.copyWith(
+                          brightness: Brightness.dark,
+                          primary: accent,
+                          onPrimary: employeeNavy,
+                          surface: surface,
+                          onSurface: Colors.white,
+                          surfaceContainerHighest: inputSurface,
+                        );
+                        return Theme(
+                          data: Theme.of(context).copyWith(
+                            colorScheme: scheme,
+                            dialogTheme: const DialogThemeData(
+                              backgroundColor: surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.all(Radius.circular(22)),
+                              ),
+                            ),
+                            datePickerTheme: DatePickerThemeData(
+                              backgroundColor: surface,
+                              headerBackgroundColor: inputSurface,
+                              headerForegroundColor: Colors.white,
+                              rangeSelectionBackgroundColor: accent.withValues(alpha: .26),
+                              rangeSelectionOverlayColor: const WidgetStatePropertyAll(accent),
+                              todayBorder: const BorderSide(color: accent),
+                              todayForegroundColor: const WidgetStatePropertyAll(accent),
+                              dayForegroundColor: const WidgetStatePropertyAll(Colors.white),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                              cancelButtonStyle: const ButtonStyle(
+                                foregroundColor: WidgetStatePropertyAll(Color(0xFFC5D9FB)),
+                              ),
+                              confirmButtonStyle: const ButtonStyle(
+                                foregroundColor: WidgetStatePropertyAll(accent),
+                              ),
+                            ),
+                          ),
+                          child: child!,
+                        );
+                      },
+                    );
+                    if (picked != null) setDialogState(() => dates = picked);
+                  },
+                ),
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF4A1E2B),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(error!, style: const TextStyle(color: Color(0xFFFFB4C0))),
+                  ),
+                ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-            FilledButton(onPressed: () async {
-              if (location.text.trim().isEmpty || address.text.trim().isEmpty || reason.text.trim().length < 3 || dates == null) { setDialogState(() => error = 'Enter the location, reason, and work dates.'); return; }
-              try {
-                await _call('outstation-requests', token, post: true, payload: {'locationName': location.text.trim(), 'locationAddress': address.text.trim(), 'reason': reason.text.trim(), 'fromDate': DateFormat('yyyy-MM-dd').format(dates!.start), 'toDate': DateFormat('yyyy-MM-dd').format(dates!.end)});
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-                if (mounted) _showPremiumToast(title: 'Request sent', message: 'Your outstation Check In request is awaiting Admin approval.', success: true);
-              } catch (e) { setDialogState(() => error = _message(e)); }
-            }, child: const Text('Send request')),
-          ],
+          actions: Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  style: TextButton.styleFrom(foregroundColor: const Color(0xFFC5D9FB), minimumSize: const Size.fromHeight(52)),
+                  child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  label: const Text('Send request'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2B78EE),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                  ),
+                  onPressed: () async {
+                    if (location.text.trim().isEmpty || reason.text.trim().length < 3 || dates == null) {
+                      setDialogState(() => error = 'Enter the work location, reason, and work dates.');
+                      return;
+                    }
+                    try {
+                      await _call('outstation-requests', token, post: true, payload: {'locationName': location.text.trim(), 'reason': reason.text.trim(), 'fromDate': DateFormat('yyyy-MM-dd').format(dates!.start), 'toDate': DateFormat('yyyy-MM-dd').format(dates!.end)});
+                      if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      if (mounted) _showPremiumToast(title: 'Request sent', message: 'Your outstation Check In request is awaiting Admin approval.', success: true);
+                    } catch (e) {
+                      setDialogState(() => error = _message(e));
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
-    location.dispose(); address.dispose(); reason.dispose();
+    location.dispose(); reason.dispose();
   }
+
+  InputDecoration _outstationInputDecoration(String label) => InputDecoration(
+    labelText: label,
+    labelStyle: const TextStyle(color: Color(0xFFB8D3F5)),
+    floatingLabelStyle: const TextStyle(color: Color(0xFF67C7FF)),
+    filled: true,
+    fillColor: const Color(0xFF162B4C),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: const BorderSide(color: Color(0xFF3D6A9F)),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: const BorderSide(color: Color(0xFF67C7FF), width: 1.5),
+    ),
+  );
 
   Future<void> _toggleBreak() async {
     final token = _token;
@@ -1024,6 +1179,8 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
         (workTime['overtime_minutes'] as num?)?.toInt() ?? 0;
     final actions = data['actions'] as Map;
     final checkedIn = data['status'] == 'checked_in';
+    final pendingOutstation =
+        session?['attendance_status']?.toString() == 'pending_outstation';
     final onBreak = data['active_break'] != null;
     final breakCompleted = data['break_completed'] == true;
     final activeBreak = data['active_break'] as Map?;
@@ -1380,7 +1537,9 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      checkedIn
+                      pendingOutstation
+                          ? 'Outstation Check In Pending'
+                          : checkedIn
                           ? 'Checked In'
                           : checkedOut
                           ? 'Checked Out'
@@ -1394,7 +1553,9 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                     if (checkedIn && punchInDisplay != '--:--') ...[
                       const SizedBox(height: 3),
                       Text(
-                        'Since $punchInDisplay',
+                        pendingOutstation
+                            ? 'Awaiting admin approval • Since $punchInDisplay'
+                            : 'Since $punchInDisplay',
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.9),
                           fontSize: 12,

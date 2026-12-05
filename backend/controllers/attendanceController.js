@@ -375,6 +375,7 @@ function computeStatus(record) {
   }
   if (record.attendance_status === 'absent') return 'absent';
   if (record.attendance_status === 'half_leave') return 'half_leave';
+  if (record.attendance_status === 'pending_outstation') return 'pending_outstation';
   // A late arrival has fewer worked minutes, but it is not an Early Exit if
   // the employee stayed until the configured shift end.
   if (record.check_out_at && leftBeforeScheduledEnd(record)) return 'early_exit';
@@ -418,6 +419,7 @@ function serializeRecord(row, person) {
     scheduledShiftEnd: row.scheduled_shift_end || null,
     clockOutReason: row.clock_out_reason || null,
     trackingStopReason: row.tracking_stop_reason || null,
+    outstationRequestId: row.outstation_request_id || null,
     method: row.check_in_method,
     isLate: Boolean(Number(row.is_late)),
     workingMinutes: worked,
@@ -468,10 +470,13 @@ async function dashboard(req, res) {
       const record = recordByEmployee.get(person.id);
       const checkedIn = Boolean(record && record.check_in_at);
       const markedAbsent = Boolean(record && record.attendance_status === 'absent');
+      const pendingOutstation = Boolean(record && record.attendance_status === 'pending_outstation');
       if (record && record.check_in_method === 'wifi') wifi += 1;
-      if (checkedIn && Number(record.is_late) && !markedAbsent) lateLogins += 1;
+      if (checkedIn && Number(record.is_late) && !markedAbsent && !pendingOutstation) lateLogins += 1;
       if (markedAbsent) {
         absent += 1;
+      } else if (pendingOutstation) {
+        // Provisional outstation attendance does not count as present until approved.
       } else if (checkedIn && !Number(record.is_late)) {
         presentToday += 1;
         bucket.present += 1;
@@ -519,7 +524,11 @@ async function dashboard(req, res) {
       }
       if (row.check_in_at) {
         const wifiLabel = row.check_in_method === 'wifi' ? ' (WIFI)' : '';
-        const lateLabel = row.attendance_status === 'absent' ? ' (Absent)' : (Number(row.is_late) ? ' (Late)' : wifiLabel);
+        const lateLabel = row.attendance_status === 'pending_outstation'
+          ? ' (Pending Outstation)'
+          : row.attendance_status === 'absent'
+            ? ' (Absent)'
+            : (Number(row.is_late) ? ' (Late)' : wifiLabel);
         activity.push({
           name: row.full_name,
           action: 'logged in' + lateLabel,
@@ -1382,6 +1391,18 @@ async function checkIn(req, res) {
       [employeeId, date, date]
     );
     const hasOutstationApproval = outstationApprovals.length > 0;
+    const [pendingOutstationRequests] = await connection.query(
+      `SELECT id FROM attendance_permission_requests
+       WHERE employee_id = ? AND request_type = 'outstation_check_in'
+         AND status = 'pending' AND cancelled_at IS NULL
+         AND outstation_from_date <= ? AND outstation_to_date >= ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [employeeId, date, date]
+    );
+    const pendingOutstationRequestId = pendingOutstationRequests[0]
+      ? Number(pendingOutstationRequests[0].id)
+      : null;
+    let isPendingOutstationCheckIn = false;
     let hasActiveFieldTracking = false;
     if (rules.workMode === 'Hybrid' || rules.workMode === 'Field') {
       const [tracking] = await connection.query(
@@ -1397,9 +1418,14 @@ async function checkIn(req, res) {
           locationPolicy.validateCheckIn(rules, req.body || {});
         } catch (error) {
           if (error instanceof locationPolicy.LocationPolicyError) {
-            throw new locationPolicy.LocationPolicyError(403, 'You are outside all office locations. Submit an approved Outstation Check In request to check in here.');
+            if (pendingOutstationRequestId) {
+              isPendingOutstationCheckIn = true;
+            } else {
+              throw new locationPolicy.LocationPolicyError(403, 'You are outside all office locations. Submit an Outstation Check In request to check in here.');
+            }
+          } else {
+            throw error;
           }
-          throw error;
         }
       }
     }
@@ -1451,6 +1477,9 @@ async function checkIn(req, res) {
         absent = false;
       }
     }
+    if (isPendingOutstationCheckIn) {
+      status = 'pending_outstation';
+    }
     if (approvedReclock) {
       // Preserve the original check-in time. The employee resumes the same
       // workday and the duration is calculated from that original timestamp.
@@ -1470,13 +1499,13 @@ async function checkIn(req, res) {
       );
     } else if (existing) {
       await connection.query(
-        "UPDATE attendance_records SET check_in_at = ?, check_in_method = ?, is_late = ?, attendance_status = ?, session_status = 'active' WHERE id = ?",
-        [at, method, late ? 1 : 0, status, existing.id]
+        "UPDATE attendance_records SET check_in_at = ?, check_in_method = ?, is_late = ?, attendance_status = ?, outstation_request_id = ?, session_status = 'active' WHERE id = ?",
+        [at, method, late ? 1 : 0, status, isPendingOutstationCheckIn ? pendingOutstationRequestId : null, existing.id]
       );
     } else {
       await connection.query(
-        "INSERT INTO attendance_records (employee_id, attendance_date, check_in_at, check_in_method, is_late, attendance_status, session_status) VALUES (?, ?, ?, ?, ?, ?, 'active')",
-        [employeeId, date, at, method, late ? 1 : 0, status]
+        "INSERT INTO attendance_records (employee_id, attendance_date, check_in_at, check_in_method, is_late, attendance_status, outstation_request_id, session_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'active')",
+        [employeeId, date, at, method, late ? 1 : 0, status, isPendingOutstationCheckIn ? pendingOutstationRequestId : null]
       );
     }
 
@@ -1853,6 +1882,10 @@ async function ensureOutstationColumns() {
     const [existing] = await db.query("SHOW COLUMNS FROM attendance_permission_requests LIKE '" + name + "'");
     if (!existing.length) await db.query('ALTER TABLE attendance_permission_requests ADD COLUMN `' + name + '` ' + definition);
   }
+  const [attendanceColumn] = await db.query("SHOW COLUMNS FROM attendance_records LIKE 'outstation_request_id'");
+  if (!attendanceColumn.length) {
+    await db.query('ALTER TABLE attendance_records ADD COLUMN outstation_request_id BIGINT UNSIGNED NULL');
+  }
 }
 
 function validDateRange(from, to) {
@@ -1864,11 +1897,10 @@ async function createOutstationRequest(req, res) {
     await ensureOutstationColumns();
     const body = req.body || {};
     const name = String(body.locationName || '').trim();
-    const address = String(body.locationAddress || '').trim();
     const reason = String(body.reason || '').trim();
     const from = String(body.fromDate || '').trim();
     const to = String(body.toDate || '').trim();
-    if (!name || name.length > 160 || !address || address.length > 500) return fail(res, 400, 'Enter the outstation location name and address.');
+    if (!name || name.length > 160) return fail(res, 400, 'Enter the outstation work location name.');
     if (reason.length < 3 || reason.length > 500) return fail(res, 400, 'Enter a reason between 3 and 500 characters.');
     if (!validDateRange(from, to) || to < policy.todayIstDate()) return fail(res, 400, 'Choose a valid outstation date range.');
     const [[profile]] = await db.query('SELECT work_mode FROM hrms_employee_profiles WHERE employee_user_id = ? LIMIT 1', [req.user.id]);
@@ -1885,8 +1917,8 @@ async function createOutstationRequest(req, res) {
     const [result] = await db.query(
       `INSERT INTO attendance_permission_requests
        (employee_id, request_type, request_date, reason, status, outstation_location_name, outstation_location_address, outstation_from_date, outstation_to_date)
-       VALUES (?, 'outstation_check_in', ?, ?, 'pending', ?, ?, ?, ?)`,
-      [req.user.id, from, reason, name, address, from, to]
+       VALUES (?, 'outstation_check_in', ?, ?, 'pending', ?, NULL, ?, ?)`,
+      [req.user.id, from, reason, name, from, to]
     );
     return ok(res, { id: result.insertId, status: 'Pending' }, 'Outstation Check In request sent to Admin.');
   } catch (error) { console.error('POST /attendance/outstation-requests', error); return fail(res, 500, 'Unable to submit outstation request.'); }

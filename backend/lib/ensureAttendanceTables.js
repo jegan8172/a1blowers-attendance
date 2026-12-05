@@ -50,6 +50,7 @@ async function ensureAttendanceTables(db) {
     check_in_longitude: 'DECIMAL(10,7) NULL',
     check_out_latitude: 'DECIMAL(10,7) NULL',
     check_out_longitude: 'DECIMAL(10,7) NULL',
+    outstation_request_id: 'BIGINT UNSIGNED NULL',
     scheduled_shift_start: 'TIME NULL',
     scheduled_shift_end: 'TIME NULL',
     scheduled_late_after: 'TIME NULL',

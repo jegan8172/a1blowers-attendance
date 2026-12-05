@@ -451,7 +451,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _showForgotPasswordDialog() async {
-    final identifier = TextEditingController(text: _emailController.text.trim());
+    final identifier = TextEditingController(
+      text: _emailController.text.trim(),
+    );
     var submitting = false;
     String? error;
     await showDialog<void>(
@@ -465,7 +467,9 @@ class _LoginScreenState extends State<LoginScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Enter your employee username or email. An administrator will reset your password.'),
+                const Text(
+                  'Enter your employee username or email. An administrator will reset your password.',
+                ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: identifier,
@@ -491,17 +495,29 @@ class _LoginScreenState extends State<LoginScreen> {
               onPressed: submitting
                   ? null
                   : () async {
-                      setDialogState(() { submitting = true; error = null; });
-                      final result = await AuthService.requestPasswordReset(identifier.text);
+                      setDialogState(() {
+                        submitting = true;
+                        error = null;
+                      });
+                      final result = await AuthService.requestPasswordReset(
+                        identifier.text,
+                      );
                       if (!dialogContext.mounted) return;
                       if (result != null) {
-                        setDialogState(() { submitting = false; error = result; });
+                        setDialogState(() {
+                          submitting = false;
+                          error = result;
+                        });
                         return;
                       }
                       Navigator.pop(dialogContext);
                       if (mounted) {
                         ScaffoldMessenger.of(this.context).showSnackBar(
-                          const SnackBar(content: Text('Password-reset request sent to the administrator.')),
+                          const SnackBar(
+                            content: Text(
+                              'Password-reset request sent to the administrator.',
+                            ),
+                          ),
                         );
                       }
                     },

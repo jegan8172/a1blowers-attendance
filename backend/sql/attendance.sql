@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
   check_in_longitude DECIMAL(10,7) NULL,
   check_out_latitude DECIMAL(10,7) NULL,
   check_out_longitude DECIMAL(10,7) NULL,
+  outstation_request_id BIGINT UNSIGNED NULL,
   scheduled_shift_start TIME NULL,
   scheduled_shift_end TIME NULL,
   is_late TINYINT(1) NOT NULL DEFAULT 0,

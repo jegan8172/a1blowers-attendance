@@ -514,6 +514,13 @@ async function computeRows(year, month, today, options) {
       // 1. Safely read the status to ignore case (e.g., 'Absent' vs 'absent')
       const attStatus = record && record.attendance_status ? String(record.attendance_status).toLowerCase().trim() : '';
 
+      // An outside-office check-in awaiting outstation approval is provisional
+      // and must not earn pay until an admin approves its linked request.
+      if (attStatus === 'pending_outstation') {
+        dailyRaw.push({ date, record, status: 'Pending Outstation', paidUnits: 0, absentUnits: 0, lateMinutes: 0 });
+        continue;
+      }
+
       if (String(record && record.admin_status_override || '').toLowerCase() === 'present') {
         present += 1;
         earnedDays += 1;

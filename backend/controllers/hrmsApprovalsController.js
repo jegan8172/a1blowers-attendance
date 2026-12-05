@@ -30,6 +30,10 @@ async function ensureRegularizationColumns() {
     const [existing] = await db.query(`SHOW COLUMNS FROM attendance_permission_requests LIKE '${name}'`);
     if (!existing.length) await db.query(`ALTER TABLE attendance_permission_requests ADD COLUMN \`${name}\` ${definition}`);
   }
+  const [attendanceColumn] = await db.query("SHOW COLUMNS FROM attendance_records LIKE 'outstation_request_id'");
+  if (!attendanceColumn.length) {
+    await db.query('ALTER TABLE attendance_records ADD COLUMN outstation_request_id BIGINT UNSIGNED NULL');
+  }
 }
 
 function dateTimeFor(date, value) {
@@ -137,7 +141,12 @@ function leaveDuration(row) {
 
 function toUi(row) {
   const type = displayType(row.request_type);
-  const start = formatDay(row.request_date);
+  const isOutstation = String(row.request_type) === 'outstation_check_in';
+  const outstationFrom = toIsoDate(row.outstation_from_date);
+  const outstationTo = toIsoDate(row.outstation_to_date);
+  const start = formatDay(isOutstation ? (outstationFrom || row.request_date) : row.request_date);
+  const end = formatDay(isOutstation ? (outstationTo || outstationFrom || row.request_date) : row.request_date);
+  const hasRange = isOutstation && start.iso && end.iso && start.iso !== end.iso;
   const extra = EXTRA_TYPES.indexOf(String(row.request_type).toLowerCase()) !== -1;
   const meta = iconMeta(type);
   return {
@@ -146,9 +155,13 @@ function toUi(row) {
     employeeCode: row.staff_id || ('EMP' + row.employee_id),
     type: type,
     requestType: row.request_type,
-    dates: start.pretty || '—',
-    dayRange: start.weekday && start.weekday !== '—' ? '(' + start.weekday + ')' : '',
-    duration: extra ? '—' : leaveDuration(row),
+    dates: hasRange ? start.pretty + ' – ' + end.pretty : (start.pretty || '—'),
+    dayRange: hasRange
+      ? '(' + start.weekday + ' – ' + end.weekday + ')'
+      : (start.weekday && start.weekday !== '—' ? '(' + start.weekday + ')' : ''),
+    duration: extra ? '—' : (isOutstation
+      ? leaveDuration({ from_date: outstationFrom || row.request_date, to_date: outstationTo || outstationFrom || row.request_date })
+      : leaveDuration(row)),
     reason: row.reason || '',
     status: String(row.status || 'pending').replace(/^./, function (c) { return c.toUpperCase(); }),
     salaryMode: row.salary_mode || null,
@@ -279,8 +292,12 @@ async function list(req, res) {
       `SELECT p.id, p.employee_id, p.request_type, p.reason, p.status, p.salary_mode,
               p.permission_start_time, p.permission_end_time, p.correction_kind,
               p.corrected_check_in_time, p.corrected_check_out_time,
-              p.outstation_location_name, p.outstation_location_address, p.outstation_from_date, p.outstation_to_date,
-              p.approved_from_date, p.approved_to_date, p.rejection_reason,
+              p.outstation_location_name, p.outstation_location_address,
+              DATE_FORMAT(p.outstation_from_date, '%Y-%m-%d') AS outstation_from_date,
+              DATE_FORMAT(p.outstation_to_date, '%Y-%m-%d') AS outstation_to_date,
+              DATE_FORMAT(p.approved_from_date, '%Y-%m-%d') AS approved_from_date,
+              DATE_FORMAT(p.approved_to_date, '%Y-%m-%d') AS approved_to_date,
+              p.rejection_reason,
               DATE_FORMAT(p.request_date, '%Y-%m-%d') AS request_date,
               DATE_FORMAT(leave_request.from_date, '%Y-%m-%d') AS from_date,
               DATE_FORMAT(leave_request.to_date, '%Y-%m-%d') AS to_date,
@@ -344,8 +361,10 @@ async function review(req, res) {
               p.corrected_check_in_time, p.corrected_check_out_time,
               DATE_FORMAT(p.outstation_from_date, '%Y-%m-%d') AS outstation_from_date,
               DATE_FORMAT(p.outstation_to_date, '%Y-%m-%d') AS outstation_to_date,
-              p.outstation_location_name, p.outstation_location_address, p.outstation_from_date, p.outstation_to_date,
-              p.approved_from_date, p.approved_to_date, p.rejection_reason,
+              p.outstation_location_name, p.outstation_location_address,
+              DATE_FORMAT(p.approved_from_date, '%Y-%m-%d') AS approved_from_date,
+              DATE_FORMAT(p.approved_to_date, '%Y-%m-%d') AS approved_to_date,
+              p.rejection_reason,
               leave_request.leave_type, leave_request.policy_payroll_mode
        FROM attendance_permission_requests p
        LEFT JOIN hrms_leave_approval_links link ON link.approval_request_id = p.id
@@ -406,6 +425,38 @@ async function review(req, res) {
        approvedRange && status === 'approved' ? approvedRange.to : null,
        pendingRequest.request_type === 'outstation_check_in' && status === 'rejected' ? rejectionReason : null, id]
     );
+    let outstationAttendanceDates = [];
+    if (pendingRequest.request_type === 'outstation_check_in') {
+      const from = status === 'approved' ? approvedRange.from : pendingRequest.outstation_from_date;
+      const to = status === 'approved' ? approvedRange.to : pendingRequest.outstation_to_date;
+      if (status === 'approved') {
+        await db.query(
+          `UPDATE attendance_records
+           SET attendance_status = CASE WHEN is_late = 1 THEN 'late' ELSE 'present' END
+           WHERE employee_id = ? AND outstation_request_id = ?
+             AND attendance_status = 'pending_outstation'
+             AND attendance_date BETWEEN ? AND ?`,
+          [pendingRequest.employee_id, id, from, to]
+        );
+      } else {
+        await db.query(
+          `UPDATE attendance_records
+           SET attendance_status = 'absent'
+           WHERE employee_id = ? AND outstation_request_id = ?
+             AND attendance_status = 'pending_outstation'
+             AND attendance_date BETWEEN ? AND ?`,
+          [pendingRequest.employee_id, id, from, to]
+        );
+      }
+      const [attendanceRows] = await db.query(
+        `SELECT DATE_FORMAT(attendance_date, '%Y-%m-%d') AS attendance_date
+         FROM attendance_records
+         WHERE employee_id = ? AND outstation_request_id = ?
+           AND attendance_date BETWEEN ? AND ?`,
+        [pendingRequest.employee_id, id, from, to]
+      );
+      outstationAttendanceDates = attendanceRows.map((row) => row.attendance_date);
+    }
     await db.query(
       `UPDATE employee_leaves l
        INNER JOIN hrms_leave_approval_links link ON link.leave_id = l.id
@@ -414,10 +465,10 @@ async function review(req, res) {
       [status === 'approved' ? 'APPROVED' : 'DENIED', id]
     );
     if (pendingRequest.employee_id) {
-      await payroll.refreshUnpaidForEmployee(
-        Number(pendingRequest.employee_id),
-        pendingRequest.request_date
-      );
+      const payrollDates = new Set([pendingRequest.request_date, ...outstationAttendanceDates]);
+      for (const payrollDate of payrollDates) {
+        await payroll.refreshUnpaidForEmployee(Number(pendingRequest.employee_id), payrollDate);
+      }
     }
     const [rows] = await db.query(
       `SELECT p.id, p.employee_id, p.request_type, p.reason, p.status, p.salary_mode,

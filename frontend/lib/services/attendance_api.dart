@@ -139,13 +139,11 @@ class AttendanceApi {
 
   static Future<Map<String, dynamic>> createOutstationRequest({
     required String locationName,
-    required String locationAddress,
     required String reason,
     required DateTime fromDate,
     required DateTime toDate,
   }) => _post('/attendance/outstation-requests', {
     'locationName': locationName,
-    'locationAddress': locationAddress,
     'reason': reason,
     'fromDate': _date(fromDate),
     'toDate': _date(toDate),

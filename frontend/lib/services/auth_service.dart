@@ -252,8 +252,12 @@ class AuthService extends ChangeNotifier {
             body: jsonEncode({'identifier': identifier.trim()}),
           )
           .timeout(const Duration(seconds: 15));
-      final decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
-      final data = decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+      final decoded = response.body.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(response.body);
+      final data = decoded is Map
+          ? Map<String, dynamic>.from(decoded)
+          : <String, dynamic>{};
       return data['success'] == true && response.statusCode < 400
           ? null
           : (data['message']?.toString() ?? 'Unable to submit the request.');
