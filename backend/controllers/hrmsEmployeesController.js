@@ -172,6 +172,18 @@ async function summary(req, res) {
   }
 }
 
+async function nextEmployeeCode(req, res) {
+  try {
+    const [rows] = await db.query(`SELECT MAX(CAST(SUBSTRING(employee_code, 4) AS UNSIGNED)) AS highest
+      FROM hrms_employee_profiles
+      WHERE employee_code REGEXP '^EMP[0-9]+$'`);
+    const highest = Number(rows[0] && rows[0].highest || 1000);
+    return ok(res, { employeeCode: 'EMP' + String(Math.max(1000, highest) + 1) });
+  } catch (error) {
+    return fail(res, 500, 'Unable to generate the next employee ID');
+  }
+}
+
 async function list(req, res) {
   try {
     await db.query(`CREATE TABLE IF NOT EXISTS hrms_password_change_log (
@@ -832,6 +844,7 @@ async function renameRole(req, res) {
 module.exports = {
   requireAdmin: requireAdmin,
   summary: summary,
+  nextEmployeeCode: nextEmployeeCode,
   detail: detail,
   list: list,
   create: create,

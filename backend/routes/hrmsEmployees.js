@@ -7,6 +7,7 @@ router.use(authenticateToken);
 router.use(hrms.requireAdmin);
 
 router.get('/summary', hrms.summary);
+router.get('/next-employee-code', hrms.nextEmployeeCode);
 router.get('/export', hrms.exportCsv);
 router.get('/device-requests', hrms.deviceRequests);
 router.post('/device-requests/:id/review', hrms.reviewDeviceRequest);

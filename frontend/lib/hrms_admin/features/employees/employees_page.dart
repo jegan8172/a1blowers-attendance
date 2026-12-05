@@ -896,9 +896,19 @@ class _EmployeesPageState extends State<EmployeesPage> {
   }
 
   Future<void> _showEmployeeForm({_Employee? employee}) async {
+    var suggestedEmployeeCode = 'EMP${1001 + kpiTotal}';
+    if (employee == null) {
+      try {
+        final nextCode = await HrmsEmployeesApi.nextEmployeeCode();
+        if (nextCode.isNotEmpty) suggestedEmployeeCode = nextCode;
+      } catch (_) {
+        // Keep the legacy suggestion only if the optional lookup is unavailable.
+      }
+    }
+    if (!mounted) return;
     final name = TextEditingController(text: employee?.name ?? '');
     final id = TextEditingController(
-      text: employee?.id ?? 'EMP${1001 + kpiTotal}',
+      text: employee?.id ?? suggestedEmployeeCode,
     );
     final salary = TextEditingController(
       text: employee?.salary == 'Not Set'

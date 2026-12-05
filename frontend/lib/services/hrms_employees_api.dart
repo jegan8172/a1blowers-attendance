@@ -66,6 +66,15 @@ class HrmsEmployeesApi {
     return _decode(response);
   }
 
+  static Future<String> nextEmployeeCode() async {
+    final response = await http.get(
+      Uri.parse('${ApiConfig.baseUrl}/hrms/employees/next-employee-code'),
+      headers: await _headers(),
+    );
+    final data = _decode(response);
+    return data['employeeCode']?.toString() ?? '';
+  }
+
   static Future<Map<String, dynamic>> create(Map<String, dynamic> body) async {
     final response = await http.post(
       Uri.parse('${ApiConfig.baseUrl}/hrms/employees'),
