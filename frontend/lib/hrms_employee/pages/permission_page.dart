@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/api_config.dart';
+import '../../services/attendance_api.dart';
 import '../../services/auth_service.dart';
 import '../shared/employee_ui.dart';
 
@@ -15,6 +16,107 @@ class _CompactPermissionCalendar extends StatefulWidget {
 
   @override
   State<_CompactPermissionCalendar> createState() => _CompactPermissionCalendarState();
+}
+
+class _OutstationHistory extends StatelessWidget {
+  const _OutstationHistory({required this.items, required this.summary, required this.loading, required this.formatDate, required this.onCancel});
+  final List<dynamic> items;
+  final Map<String, dynamic> summary;
+  final bool loading;
+  final String Function(String) formatDate;
+  final Future<void> Function(int) onCancel;
+
+  Color _statusColor(String status) {
+    final normalized = status.toLowerCase();
+    if (normalized.contains('approved')) return employeeGreen;
+    if (normalized.contains('reject') || normalized.contains('cancel')) return const Color(0xFFF12B46);
+    return employeeOrange;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const Center(child: CircularProgressIndicator());
+    if (items.isEmpty) return const Center(child: Text('No outstation requests recorded.', style: TextStyle(color: employeeMuted)));
+    final pendingAmount = (summary['pendingSalaryAmount'] as num?)?.toDouble() ?? 0;
+    final pendingDays = summary['pendingCheckInDays'] ?? 0;
+    return ListView(children: [
+      const SectionTitle('Outstation History', subtitle: 'Request, check-in, approval, and salary activity'),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(15),
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(color: const Color(0xFFFFF7E8), border: Border.all(color: const Color(0xFFFBD38D)), borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
+          const CircleAvatar(backgroundColor: Color(0xFFFFE9BA), child: Icon(Icons.account_balance_wallet_outlined, color: Color(0xFFB45309))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Total Pending Outstation Salary', style: TextStyle(color: employeeNavy, fontWeight: FontWeight.w800)),
+            Text('$pendingDays pending check-in day${pendingDays == 1 ? '' : 's'} · Finalized after approval', style: const TextStyle(color: employeeMuted, fontSize: 12)),
+          ])),
+          Text('₹${pendingAmount.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF9A5B00), fontSize: 17, fontWeight: FontWeight.w800)),
+        ]),
+      ),
+      ...items.whereType<Map>().map((raw) {
+        final item = Map<String, dynamic>.from(raw);
+        final status = '${item['displayStatus'] ?? item['status'] ?? 'Pending'}';
+        final salary = '${item['salaryStatus'] ?? 'Pending Salary'}';
+        final events = (item['events'] as List? ?? const []).whereType<Map>().toList();
+        final fromDate = DateTime.tryParse('${item['fromDate'] ?? ''}');
+        final today = DateUtils.dateOnly(DateTime.now());
+        final canCancel = '${item['status'] ?? ''}'.toLowerCase() == 'pending' && fromDate != null && DateUtils.dateOnly(fromDate).isAfter(today);
+        return Card(
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: 10),
+          color: const Color(0xFFF8FAFC),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFFE2E8F0))),
+          child: ExpansionTile(
+            leading: const CircleAvatar(backgroundColor: Color(0xFFE0EDFF), child: Icon(Icons.business_center_outlined, color: employeeBlue)),
+            title: Text('${item['outstation_location_name'] ?? 'Outstation'}', style: const TextStyle(color: employeeNavy, fontWeight: FontWeight.w800)),
+            subtitle: Text('${item['fromDate'] ?? ''} – ${item['toDate'] ?? ''}\n$salary', style: const TextStyle(color: employeeMuted, fontSize: 12)),
+            trailing: StatusPill(status, _statusColor(status)),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              _detail('Client / site', '${item['outstation_client_site_name'] ?? '—'}'),
+              _detail('Reason', '${item['reason'] ?? '—'}'),
+              _detail('Approved dates', '${item['approvedFromDate'] ?? 'Pending'} – ${item['approvedToDate'] ?? ''}'),
+              _detail('Check-in days', '${item['checkedInDays'] ?? 0}'),
+              _detail('Salary status', salary),
+              if (salary == 'Pending Salary') ...[
+                _detail('Per-day salary', '₹${(item['perDaySalary'] as num? ?? 0).toStringAsFixed(2)}'),
+                _detail('Estimated pending salary', '₹${(item['pendingSalaryAmount'] as num? ?? 0).toStringAsFixed(2)}'),
+              ] else if (salary == 'Not eligible')
+                _detail('Pending salary', '₹0.00 / Not eligible'),
+              if ('${item['rejectionReason'] ?? ''}'.isNotEmpty) _detail('Decision note', '${item['rejectionReason']}'),
+              if (events.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const Text('Activity', style: TextStyle(color: employeeNavy, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                ...events.map((e) => Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('• ${e['type']} · ${e['at']}', style: const TextStyle(color: employeeMuted, fontSize: 12)))),
+              ],
+              if (canCancel)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () => onCancel(int.tryParse('${item['id']}') ?? 0),
+                    icon: const Icon(Icons.cancel_outlined, size: 17),
+                    label: const Text('Cancel request'),
+                    style: TextButton.styleFrom(foregroundColor: const Color(0xFFF12B46)),
+                  ),
+                ),
+            ],
+          ),
+        );
+      }),
+    ]);
+  }
+
+  Widget _detail(String label, String value) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 108, child: Text(label, style: const TextStyle(color: employeeMuted, fontSize: 12))),
+      Expanded(child: Text(value, style: const TextStyle(color: employeeNavy, fontSize: 12, fontWeight: FontWeight.w600))),
+    ]),
+  );
 }
 
 class _CompactPermissionCalendarState extends State<_CompactPermissionCalendar> {
@@ -215,6 +317,8 @@ class _PermissionContentState extends State<_PermissionContent> {
   bool _loading = false;
   bool _submitting = false;
   List<dynamic> _history = [];
+  List<dynamic> _outstationHistory = [];
+  Map<String, dynamic> _outstationSummary = const {};
 
   Widget _buildMobileRequest(BuildContext context) {
     final isPermission = _requestType == 'permission';
@@ -322,6 +426,13 @@ class _PermissionContentState extends State<_PermissionContent> {
       final body = jsonDecode(res.body);
       if (res.statusCode == 200 && body['success'] == true && mounted) {
         setState(() => _history = List<dynamic>.from(body['data'] as List? ?? []));
+      }
+      final outstation = await AttendanceApi.outstationRequests();
+      if (mounted) {
+        setState(() {
+          _outstationHistory = List<dynamic>.from(outstation['items'] as List? ?? const []);
+          _outstationSummary = Map<String, dynamic>.from(outstation['summary'] as Map? ?? const {});
+        });
       }
     } catch (_) {
       // The page remains usable while the history request is unavailable.
@@ -593,41 +704,24 @@ class _PermissionContentState extends State<_PermissionContent> {
             ),
           if (widget.logOnly) ...[
             const SizedBox(height: 18),
-            EmployeeCard(
-              child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SectionTitle('Permission Log', subtitle: 'Past and pending permission requests'),
-                const SizedBox(height: 12),
-                if (_loading)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (_history.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(
-                      child: Text('No permission requests recorded.', style: TextStyle(color: employeeMuted)),
-                    ),
-                  )
-                else
-                  ..._history.map((r) {
-                    final status = r['status']?.toString() ?? 'Pending';
-                    final salaryMode = r['salary_mode']?.toString().toLowerCase();
-                    final normalizedStatus = status.toUpperCase();
-                    final color = normalizedStatus == 'APPROVED'
-                        ? employeeGreen
-                        : (normalizedStatus == 'REJECTED' ? const Color(0xFFF12B46) : employeeOrange);
-                    return _row(
-                      _formatHistoryDate(r['date']?.toString() ?? ''),
-                      r['reason']?.toString() ?? '',
-                      '${_formatStoredTime(r['start_time']?.toString(), r['end_time']?.toString())}${salaryMode == 'paid' ? ' · With salary' : salaryMode == 'unpaid' ? ' · Without salary' : ''}',
-                      status,
-                      color,
-                    );
-                  }),
-              ],
+            DefaultTabController(
+              length: 2,
+              child: EmployeeCard(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const TabBar(
+                    labelColor: employeeBlue,
+                    unselectedLabelColor: employeeMuted,
+                    tabs: [Tab(text: 'Permission History'), Tab(text: 'Outstation History')],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 500,
+                    child: TabBarView(children: [
+                      _permissionHistory(),
+                      _OutstationHistory(items: _outstationHistory, summary: _outstationSummary, loading: _loading, formatDate: _formatHistoryDate, onCancel: _cancelOutstation),
+                    ]),
+                  ),
+                ]),
               ),
             ),
           ],
@@ -638,6 +732,32 @@ class _PermissionContentState extends State<_PermissionContent> {
   String _formatHistoryDate(String value) {
     final date = DateTime.tryParse(value);
     return date == null ? value : DateFormat('dd/MM/yyyy').format(date);
+  }
+
+  Widget _permissionHistory() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_history.isEmpty) return const Center(child: Text('No permission requests recorded.', style: TextStyle(color: employeeMuted)));
+    return ListView(children: [
+      const SectionTitle('Permission History', subtitle: 'Past and pending permission requests'),
+      const SizedBox(height: 12),
+      ..._history.map((r) {
+        final status = r['status']?.toString() ?? 'Pending';
+        final salaryMode = r['salary_mode']?.toString().toLowerCase();
+        final normalizedStatus = status.toUpperCase();
+        final color = normalizedStatus == 'APPROVED' ? employeeGreen : (normalizedStatus == 'REJECTED' ? const Color(0xFFF12B46) : employeeOrange);
+        return _row(_formatHistoryDate(r['date']?.toString() ?? ''), r['reason']?.toString() ?? '', '${_formatStoredTime(r['start_time']?.toString(), r['end_time']?.toString())}${salaryMode == 'paid' ? ' · With salary' : salaryMode == 'unpaid' ? ' · Without salary' : ''}', status, color);
+      }),
+    ]);
+  }
+
+  Future<void> _cancelOutstation(int id) async {
+    try {
+      await AttendanceApi.cancelOutstationRequest(id);
+      await _fetchHistory();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Outstation request cancelled. Linked provisional check-ins are marked absent.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
   }
 
   String _formatStoredTime(String? start, String? end) {

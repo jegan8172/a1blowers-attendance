@@ -152,6 +152,22 @@ class AttendanceApi {
   static Future<Map<String, dynamic>> outstationRequests() =>
       _get('/attendance/outstation-requests');
 
+  static Future<Map<String, dynamic>> updateOutstationRequest(int id, {
+    required String locationName,
+    required String clientSiteName,
+    required String reason,
+    required DateTime fromDate,
+    required DateTime toDate,
+    required double latitude,
+    required double longitude,
+  }) async {
+    final response = await http.patch(Uri.parse('${ApiConfig.baseUrl}/attendance/outstation-requests/$id'), headers: await _headers(), body: jsonEncode({
+      'locationName': locationName, 'clientSiteName': clientSiteName, 'reason': reason,
+      'fromDate': _date(fromDate), 'toDate': _date(toDate), 'latitude': latitude, 'longitude': longitude,
+    }));
+    return _decode(response);
+  }
+
   static Future<Map<String, dynamic>> cancelOutstationRequest(int id) =>
       _post('/attendance/outstation-requests/$id/cancel');
 

@@ -33,6 +33,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   List<_Request> _devices = const [];
   List<String> _employees = const ['All Employees'];
   int _pending = 0;
+  Map<String, dynamic> _outstationSummary = const {};
   bool _loading = true;
   String? _error;
 
@@ -66,6 +67,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
         _employees = names.toList()..sort();
         if (!_employees.contains(_employee)) _employee = 'All Employees';
         _pending = _int(kpis['pending']);
+        _outstationSummary = Map<String, dynamic>.from(leave['outstationSummary'] as Map? ?? const {});
         _loading = false;
       });
     } catch (e) {
@@ -249,6 +251,10 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                         const SizedBox(height: 18),
                         _categoryTabs(),
                         const SizedBox(height: 14),
+                        if (_category == 'outstation') ...[
+                          _OutstationSummaryCards(summary: _outstationSummary),
+                          const SizedBox(height: 14),
+                        ],
                         if (_loading) const LinearProgressIndicator(minHeight: 2, color: _C.red),
                         if (_loading) const SizedBox(height: 10),
                         Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -273,7 +279,15 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   Widget _categoryTabs() => _Categories(
     active: _category,
     counts: {'leave': _count('leave'), 'outstation': _count('outstation'), 'permission': _count('permission'), 'device': _count('device'), 'extra': _count('extra')},
-    onChanged: (value) => setState(() { _category = value; _selectedId = null; }),
+    onChanged: (value) {
+      setState(() {
+        _category = value;
+        _selectedId = null;
+        // Outstation is a history surface, while the other queues open on pending work.
+        _status = value == 'outstation' ? 'All Status' : 'Pending';
+      });
+      _load();
+    },
   );
 
   Widget _filters() => _Filters(
@@ -299,7 +313,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
         const SizedBox(height: 18), const Text('Filter requests', style: TextStyle(color: _C.navy, fontSize: 20, fontWeight: FontWeight.w800)), const SizedBox(height: 18),
         DropdownButtonFormField<String>(value: _employee, decoration: _input(context, label: 'Employee'), items: _employees.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => _employee = v ?? 'All Employees')),
         const SizedBox(height: 14),
-        DropdownButtonFormField<String>(value: _status, decoration: _input(context, label: 'Status'), items: const ['All Status', 'Pending', 'Approved', 'Rejected'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => _status = v ?? 'All Status')),
+        DropdownButtonFormField<String>(value: _status, decoration: _input(context, label: 'Status'), items: const ['All Status', 'Pending', 'Approved', 'Partially Approved', 'Rejected', 'Cancelled'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => _status = v ?? 'All Status')),
         const SizedBox(height: 20), FilledButton(onPressed: () { Navigator.pop(ctx); _load(); }, style: FilledButton.styleFrom(backgroundColor: _C.red, minimumSize: const Size.fromHeight(48)), child: const Text('Apply filters')),
       ]),
     )));
@@ -382,12 +396,40 @@ class _Category extends StatelessWidget {
   );
 }
 
+class _OutstationSummaryCards extends StatelessWidget {
+  const _OutstationSummaryCards({required this.summary});
+  final Map<String, dynamic> summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final amount = (summary['pendingSalaryAmount'] as num?)?.toDouble() ?? 0;
+    final employees = summary['pendingEmployees'] ?? 0;
+    final days = summary['pendingCheckInDays'] ?? 0;
+    Widget card(IconData icon, String label, String value, Color color) => Expanded(child: Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: AdminSurfacePalette.of(context).surface, border: Border.all(color: AdminSurfacePalette.of(context).border), borderRadius: BorderRadius.circular(10)),
+      child: Row(children: [
+        CircleAvatar(backgroundColor: color.withValues(alpha: .12), child: Icon(icon, color: color, size: 20)),
+        const SizedBox(width: 11),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: const TextStyle(color: _C.muted, fontSize: 12)), const SizedBox(height: 4), Text(value, style: const TextStyle(color: _C.navy, fontSize: 18, fontWeight: FontWeight.w800))])),
+      ]),
+    ));
+    return Row(children: [
+      card(Icons.account_balance_wallet_outlined, 'Pending salary', '₹${amount.toStringAsFixed(2)}', const Color(0xFFB45309)),
+      const SizedBox(width: 12),
+      card(Icons.people_outline_rounded, 'Pending employees', '$employees', const Color(0xFF1769E0)),
+      const SizedBox(width: 12),
+      card(Icons.calendar_today_outlined, 'Pending check-in days', '$days', const Color(0xFF8B5CF6)),
+    ]);
+  }
+}
+
 class _Filters extends StatelessWidget {
   const _Filters({required this.search, required this.employee, required this.status, required this.employees, required this.onSearch, required this.onEmployee, required this.onStatus, required this.onClear}); final String search, employee, status; final List<String> employees; final ValueChanged<String> onSearch; final ValueChanged<String?> onEmployee, onStatus; final VoidCallback onClear;
   @override Widget build(BuildContext context) { final palette = AdminSurfacePalette.of(context); return Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: palette.surface, border: Border.all(color: palette.border), borderRadius: BorderRadius.circular(10)), child: LayoutBuilder(builder: (_, box) {
     final searchField = TextField(onChanged: onSearch, decoration: _input(context, hint: 'Employee name, department, reason...', prefix: Icons.search_rounded));
     final employeeField = DropdownButtonFormField<String>(value: employee, decoration: _input(context, label: 'Employee'), items: employees.map((e) => DropdownMenuItem(value: e, child: Text(e, overflow: TextOverflow.ellipsis))).toList(), onChanged: onEmployee);
-    final statusField = DropdownButtonFormField<String>(value: status, decoration: _input(context, label: 'Status'), items: const ['All Status', 'Pending', 'Approved', 'Rejected'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: onStatus);
+    final statusField = DropdownButtonFormField<String>(value: status, decoration: _input(context, label: 'Status'), items: const ['All Status', 'Pending', 'Approved', 'Partially Approved', 'Rejected', 'Cancelled'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: onStatus);
     final clear = TextButton.icon(onPressed: onClear, icon: const Icon(Icons.refresh_rounded, size: 18), label: const Text('Clear all'));
     if (box.maxWidth < 850) return Wrap(runSpacing: 12, spacing: 12, children: [SizedBox(width: box.maxWidth, child: searchField), SizedBox(width: (box.maxWidth - 12) / 2, child: employeeField), SizedBox(width: (box.maxWidth - 12) / 2, child: statusField), clear]);
     return Row(children: [Expanded(flex: 3, child: searchField), const SizedBox(width: 12), Expanded(flex: 2, child: employeeField), const SizedBox(width: 12), Expanded(flex: 1, child: statusField), const SizedBox(width: 10), clear]);

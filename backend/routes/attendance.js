@@ -46,6 +46,7 @@ router.post('/clock-out', attendance.checkOut);
 router.post('/reclock-in-request', attendance.createReclockInRequest);
 router.get('/outstation-requests', attendance.myOutstationRequests);
 router.post('/outstation-requests', attendance.createOutstationRequest);
+router.patch('/outstation-requests/:id', attendance.updateOutstationRequest);
 router.post('/outstation-requests/:id/cancel', attendance.cancelOutstationRequest);
 router.get('/permissions/mine', attendance.myPermissions);
 router.post('/permissions', attendance.createPermission);

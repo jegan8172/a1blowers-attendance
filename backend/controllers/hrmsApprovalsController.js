@@ -25,6 +25,9 @@ async function ensureRegularizationColumns() {
     ['approved_to_date', 'DATE NULL'],
     ['rejection_reason', 'VARCHAR(500) NULL'],
     ['cancelled_at', 'DATETIME NULL'],
+    ['outstation_client_site_name', 'VARCHAR(160) NULL'],
+    ['outstation_latitude', 'DECIMAL(10,7) NULL'],
+    ['outstation_longitude', 'DECIMAL(10,7) NULL'],
   ];
   for (const [name, definition] of columns) {
     const [existing] = await db.query(`SHOW COLUMNS FROM attendance_permission_requests LIKE '${name}'`);
@@ -34,6 +37,15 @@ async function ensureRegularizationColumns() {
   if (!attendanceColumn.length) {
     await db.query('ALTER TABLE attendance_records ADD COLUMN outstation_request_id BIGINT UNSIGNED NULL');
   }
+  await db.query(`CREATE TABLE IF NOT EXISTS outstation_request_events (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    request_id BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(40) NOT NULL,
+    event_note VARCHAR(500) NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    created_at DATETIME NOT NULL,
+    KEY idx_outstation_request_events_request (request_id, created_at)
+  )`);
 }
 
 function dateTimeFor(date, value) {
@@ -163,7 +175,9 @@ function toUi(row) {
       ? leaveDuration({ from_date: outstationFrom || row.request_date, to_date: outstationTo || outstationFrom || row.request_date })
       : leaveDuration(row)),
     reason: row.reason || '',
-    status: String(row.status || 'pending').replace(/^./, function (c) { return c.toUpperCase(); }),
+    status: isOutstation && String(row.status).toLowerCase() === 'approved' && outstationFrom && outstationTo && row.approved_from_date && row.approved_to_date && (toIsoDate(row.approved_from_date) !== outstationFrom || toIsoDate(row.approved_to_date) !== outstationTo)
+      ? 'Partially Approved'
+      : String(row.status || 'pending').replace(/^./, function (c) { return c.toUpperCase(); }),
     salaryMode: row.salary_mode || null,
     permissionStartTime: row.permission_start_time || null,
     permissionEndTime: row.permission_end_time || null,
@@ -264,6 +278,7 @@ async function list(req, res) {
     // additive migration has completed before this first query.
     await leavePolicies.ensure();
     await ensureRegularizationColumns();
+    await payroll.ensureDailyPayrollStorage();
     const tab = String(req.query.tab || 'leave').toLowerCase();
     const status = String(req.query.status || '').trim();
     const employee = String(req.query.employee || '').trim();
@@ -279,7 +294,9 @@ async function list(req, res) {
       params.push.apply(params, EXTRA_TYPES);
     }
 
-    if (status && status !== 'All Status') {
+    if (status === 'Partially Approved') {
+      where.push("p.request_type = 'outstation_check_in' AND p.status = 'approved' AND (p.approved_from_date <> p.outstation_from_date OR p.approved_to_date <> p.outstation_to_date)");
+    } else if (status && status !== 'All Status') {
       where.push('p.status = ?');
       params.push(status.toLowerCase());
     }
@@ -317,6 +334,15 @@ async function list(req, res) {
     const [allRows] = await db.query(
       `SELECT status FROM attendance_permission_requests`
     );
+    const [[outstationSummary]] = await db.query(
+      `SELECT COUNT(DISTINCT CASE WHEN ar.attendance_status = 'pending_outstation' THEN p.employee_id END) AS pendingEmployees,
+              COUNT(CASE WHEN ar.attendance_status = 'pending_outstation' THEN 1 END) AS pendingCheckInDays,
+              COALESCE(SUM(CASE WHEN ar.attendance_status = 'pending_outstation' THEN pd.daily_salary ELSE 0 END), 0) AS pendingSalaryAmount
+       FROM attendance_permission_requests p
+       LEFT JOIN attendance_records ar ON ar.outstation_request_id = p.id
+       LEFT JOIN hrms_payroll_daily_entries pd ON pd.employee_user_id = ar.employee_id AND pd.attendance_date = ar.attendance_date
+       WHERE p.request_type = 'outstation_check_in' AND p.status = 'pending'`
+    );
     const items = rows.map(toUi);
     const names = [...new Set(items.map(function (item) { return item.name; }))];
 
@@ -327,6 +353,11 @@ async function list(req, res) {
         pending: allRows.filter(function (r) { return r.status === 'pending'; }).length,
         approved: allRows.filter(function (r) { return r.status === 'approved'; }).length,
         rejected: allRows.filter(function (r) { return r.status === 'rejected'; }).length,
+      },
+      outstationSummary: {
+        pendingEmployees: Number(outstationSummary.pendingEmployees || 0),
+        pendingCheckInDays: Number(outstationSummary.pendingCheckInDays || 0),
+        pendingSalaryAmount: Math.round(Number(outstationSummary.pendingSalaryAmount || 0) * 100) / 100,
       },
     });
   } catch (error) {
@@ -425,6 +456,12 @@ async function review(req, res) {
        approvedRange && status === 'approved' ? approvedRange.to : null,
        pendingRequest.request_type === 'outstation_check_in' && status === 'rejected' ? rejectionReason : null, id]
     );
+    if (pendingRequest.request_type === 'outstation_check_in') {
+      const note = status === 'approved'
+        ? `Approved ${approvedRange.from} to ${approvedRange.to}`
+        : rejectionReason;
+      await db.query('INSERT INTO outstation_request_events (request_id, event_type, event_note, actor_id, created_at) VALUES (?, ?, ?, ?, ?)', [id, status, note || null, req.user.id, at]);
+    }
     let outstationAttendanceDates = [];
     if (pendingRequest.request_type === 'outstation_check_in') {
       const from = status === 'approved' ? approvedRange.from : pendingRequest.outstation_from_date;

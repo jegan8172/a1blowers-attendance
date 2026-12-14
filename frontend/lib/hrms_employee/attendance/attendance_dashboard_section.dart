@@ -826,6 +826,7 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
     final token = _token;
     if (token == null || _punching) return;
     final location = TextEditingController();
+    final clientSite = TextEditingController();
     final reason = TextEditingController();
     DateTimeRange? dates;
     String? error;
@@ -848,6 +849,12 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                 controller: location,
                 style: const TextStyle(color: Colors.white),
                 decoration: _outstationInputDecoration('Work location name'),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: clientSite,
+                style: const TextStyle(color: Colors.white),
+                decoration: _outstationInputDecoration('Client / site name'),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -965,12 +972,22 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
                   ),
                   onPressed: () async {
-                    if (location.text.trim().isEmpty || reason.text.trim().length < 3 || dates == null) {
-                      setDialogState(() => error = 'Enter the work location, reason, and work dates.');
+                    if (location.text.trim().isEmpty || clientSite.text.trim().isEmpty || reason.text.trim().length < 3 || dates == null) {
+                      setDialogState(() => error = 'Enter the work location, client/site, reason, and work dates.');
                       return;
                     }
                     try {
-                      await _call('outstation-requests', token, post: true, payload: {'locationName': location.text.trim(), 'reason': reason.text.trim(), 'fromDate': DateFormat('yyyy-MM-dd').format(dates!.start), 'toDate': DateFormat('yyyy-MM-dd').format(dates!.end)});
+                      setDialogState(() => error = 'Getting your work-location pin…');
+                      final position = await AttendanceLocation.currentPosition();
+                      await _call('outstation-requests', token, post: true, payload: {
+                        'locationName': location.text.trim(),
+                        'clientSiteName': clientSite.text.trim(),
+                        'latitude': position.latitude,
+                        'longitude': position.longitude,
+                        'reason': reason.text.trim(),
+                        'fromDate': DateFormat('yyyy-MM-dd').format(dates!.start),
+                        'toDate': DateFormat('yyyy-MM-dd').format(dates!.end),
+                      });
                       if (dialogContext.mounted) Navigator.pop(dialogContext);
                       if (mounted) _showPremiumToast(title: 'Request sent', message: 'Your outstation Check In request is awaiting Admin approval.', success: true);
                     } catch (e) {
@@ -984,7 +1001,7 @@ class _AttendanceDashboardSectionState extends State<AttendanceDashboardSection>
         ),
       ),
     );
-    location.dispose(); reason.dispose();
+    location.dispose(); clientSite.dispose(); reason.dispose();
   }
 
   InputDecoration _outstationInputDecoration(String label) => InputDecoration(
